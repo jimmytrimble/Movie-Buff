@@ -72,7 +72,7 @@ struct ProfileView: View {
     @State private var errorMessage: String?
 
     @State private var bioDraft = ""
-    @State private var isEditingBio = false
+    @State private var isEditing = false
     @State private var isPublic = false
     @State private var savedVis: ProfileVisibility = .friends
     @State private var commentsVis: ProfileVisibility = .friends
@@ -96,8 +96,9 @@ struct ProfileView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 20) {
                             header
-                            visibilitySection
-                            sectionPrivacySection
+                            if isEditing {
+                                editSettingsBox
+                            }
                             statsBar
                             ProfileContentTabs(profile: profile, selectedTab: $selectedTab)
                         }
@@ -114,11 +115,16 @@ struct ProfileView: View {
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(auth.isGuest ? "Close" : "Done") { dismiss() }
+                    Button("Close") { dismiss() }
                         .foregroundStyle(.white.opacity(0.7))
                 }
                 if !auth.isGuest {
-                    ToolbarItem(placement: .confirmationAction) {
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        Button { toggleEditing() } label: {
+                            Text(isEditing ? "Done" : "Edit")
+                                .fontWeight(isEditing ? .semibold : .regular)
+                                .foregroundStyle(Theme.accent)
+                        }
                         NavigationLink {
                             AccountSettingsView()
                         } label: {
@@ -143,14 +149,16 @@ struct ProfileView: View {
                 ProfileAvatar(imageData: auth.user?.avatarImageData, label: identityLabel, size: 96)
                     .shadow(color: Theme.gold.opacity(0.35), radius: 12, y: 4)
                 #if canImport(UIKit)
-                PhotosPicker(selection: $photoItem, matching: .images) {
-                    Image(systemName: isUploadingAvatar ? "hourglass" : "camera.fill")
-                        .font(.caption)
-                        .foregroundStyle(.black)
-                        .padding(8)
-                        .background(Theme.accent, in: Circle())
+                if isEditing {
+                    PhotosPicker(selection: $photoItem, matching: .images) {
+                        Image(systemName: isUploadingAvatar ? "hourglass" : "camera.fill")
+                            .font(.caption)
+                            .foregroundStyle(.black)
+                            .padding(8)
+                            .background(Theme.accent, in: Circle())
+                    }
+                    .disabled(isUploadingAvatar)
                 }
-                .disabled(isUploadingAvatar)
                 #endif
             }
             Text(identityLabel)
@@ -167,43 +175,52 @@ struct ProfileView: View {
         }
     }
 
+    /// Read-only bio shown in the header. Editing happens in the Edit box.
     @ViewBuilder
     private var bioView: some View {
-        if isEditingBio {
-            VStack(spacing: 8) {
+        if let bio = profile?.user.bio, !bio.isEmpty {
+            Text(bio)
+                .font(.footnote)
+                .foregroundStyle(.white.opacity(0.75))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    /// Enter/leave edit mode. Persists a changed bio when leaving.
+    private func toggleEditing() {
+        if isEditing {
+            let trimmed = bioDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed != (profile?.user.bio ?? "") {
+                Task { await saveInfo(bio: bioDraft) }
+            }
+        } else {
+            bioDraft = profile?.user.bio ?? ""
+        }
+        withAnimation(.easeInOut(duration: 0.2)) { isEditing.toggle() }
+    }
+
+    /// Conditionally-rendered settings box (bio + visibility), shown only in Edit mode.
+    private var editSettingsBox: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Bio").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                 TextField("", text: $bioDraft,
                           prompt: Text("Add a short bio").foregroundColor(.gray),
                           axis: .vertical)
                     .lineLimit(3, reservesSpace: true)
                     .modifier(ProfileFieldStyle())
-                HStack {
-                    Button("Cancel") { isEditingBio = false; bioDraft = profile?.user.bio ?? "" }
-                        .foregroundStyle(.white.opacity(0.6))
-                    Spacer()
-                    Button {
-                        Task { await saveInfo(bio: bioDraft) }
-                    } label: {
-                        if isSavingInfo { ProgressView().tint(.black) }
-                        else { Text("Save bio").font(.caption.weight(.semibold)).foregroundStyle(.black) }
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(Theme.accent, in: Capsule())
-                }
             }
-        } else {
-            Button {
-                bioDraft = profile?.user.bio ?? ""
-                isEditingBio = true
-            } label: {
-                let bio = profile?.user.bio
-                Text(bio?.isEmpty == false ? bio! : "Add a short bio")
-                    .font(.footnote)
-                    .foregroundStyle(bio?.isEmpty == false ? .white.opacity(0.75) : .white.opacity(0.4))
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.plain)
+            visibilitySection
+            sectionPrivacySection
         }
+        .padding(14)
+        .background(Theme.surface.opacity(0.5), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(Theme.accent.opacity(0.3), lineWidth: 1)
+        )
+        .transition(.opacity.combined(with: .move(edge: .top)))
     }
 
     private var visibilitySection: some View {
@@ -371,7 +388,6 @@ struct ProfileView: View {
             )
             profile = updated
             self.isPublic = updated.user.isPublic ?? false
-            if bio != nil { isEditingBio = false }
             await auth.refreshUser()
         } catch {
             errorMessage = error.localizedDescription

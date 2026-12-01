@@ -1,5 +1,23 @@
 import SwiftUI
 
+/// The "Movie Buff" logo in a flowing script (Zapfino), white, for the auth screen.
+/// Zapfino ships with iOS; if unavailable the system font is used as a fallback.
+struct MovieBuffScriptLogo: View {
+    var fontSize: CGFloat = 40
+
+    var body: some View {
+        Text("Movie Buff")
+            .font(.custom("Zapfino", size: fontSize))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .minimumScaleFactor(0.2)
+            .allowsTightening(true)
+            .shadow(color: .black.opacity(0.6), radius: 10, y: 4)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
+    }
+}
+
 struct AuthView: View {
     @Environment(AuthStore.self) private var auth
 
@@ -31,201 +49,235 @@ struct AuthView: View {
     }
 
     var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.08, green: 0.06, blue: 0.03),
-                    Color(red: 0.02, green: 0.02, blue: 0.02)
-                ],
-                startPoint: .top, endPoint: .bottom
-            )
-            .ignoresSafeArea()
-
-            // Soft gold halo behind the hero image
-            RadialGradient(
-                colors: [Theme.gold.opacity(0.22), .clear],
-                center: .top,
-                startRadius: 20,
-                endRadius: 380
-            )
-            .ignoresSafeArea()
+        ZStack(alignment: .top) {
+            Theme.background.ignoresSafeArea()
+            heroBackground
 
             ScrollView {
-                VStack(spacing: 32) {
-                    header
+                VStack(spacing: 22) {
+                    hero
+                        .padding(.top, 44)
                     fields
                     if let error = auth.errorMessage {
                         Text(error)
                             .font(.footnote)
                             .foregroundStyle(.red.opacity(0.9))
                             .multilineTextAlignment(.center)
-                            .padding(.horizontal, 24)
                     }
-                    actions
-                    Spacer(minLength: 40)
+                    primaryButton
+                    secondaryLinks
+                    guestSection
+                    Spacer(minLength: 24)
                 }
+                .padding(.horizontal, 24)
             }
+            #if os(iOS)
+            .scrollDismissesKeyboard(.interactively)
+            #endif
         }
-    }
-
-    private var header: some View {
-        VStack(spacing: 18) {
-            Image("MovieBuffHome")
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(maxWidth: 240)
-                .shadow(color: Theme.gold.opacity(0.35), radius: 24, y: 6)
-
-            VStack(spacing: 6) {
-                Text(isRegistering ? "JOIN THE SHOW" : "WELCOME BACK")
-                    .font(.marqueeLabel)
-                    .foregroundStyle(Theme.gold)
-                    .tracking(4)
-                Text(isRegistering ? "Create your account" : "Sign in to continue")
-                    .font(.headline)
-                    .foregroundStyle(.white.opacity(0.75))
-            }
-        }
-        .padding(.top, 40)
-    }
-
-    private var fields: some View {
-        VStack(spacing: 16) {
-            if isRegistering {
-                label("Email")
-                TextField("", text: $email,
-                          prompt: Text("you@example.com").foregroundColor(.gray))
-                    .textContentType(.emailAddress)
-                    #if os(iOS)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    #endif
-                    .autocorrectionDisabled()
-                    .modifier(FieldStyle())
-
-                label("Display Name")
-                TextField("", text: $displayName,
-                          prompt: Text("moviebuff42").foregroundColor(.gray))
-                    .textContentType(.username)
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    #endif
-                    .autocorrectionDisabled()
-                    .modifier(FieldStyle())
-            } else {
-                label("Email or Display Name")
-                TextField("", text: $loginIdentifier,
-                          prompt: Text("you@example.com or moviebuff42").foregroundColor(.gray))
-                    .textContentType(.username)
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    #endif
-                    .autocorrectionDisabled()
-                    .modifier(FieldStyle())
-            }
-
-            label("Password (min 8 characters)")
-            SecureField("", text: $password,
-                        prompt: Text("••••••••").foregroundColor(.gray))
-                .textContentType(isRegistering ? .newPassword : .password)
-                .modifier(FieldStyle(highlightError: passwordTooShort))
-            if passwordTooShort {
-                hint("Password must be at least 8 characters.")
-            }
-
-            if isRegistering {
-                label("Confirm Password")
-                SecureField("", text: $confirmPassword,
-                            prompt: Text("••••••••").foregroundColor(.gray))
-                    .textContentType(.newPassword)
-                    .modifier(FieldStyle(highlightError: passwordMismatch))
-                if passwordMismatch {
-                    hint("Passwords do not match.")
-                }
-            }
-        }
-        .padding(.horizontal, 24)
-    }
-
-    private var actions: some View {
-        VStack(spacing: 12) {
-            Button {
-                Task { await submit() }
-            } label: {
-                HStack {
-                    if auth.isLoading { ProgressView().tint(.black) }
-                    Text(isRegistering ? "Create Account" : "Sign In")
-                        .font(.headline)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .background(
-                    LinearGradient(colors: [Theme.gold, Theme.goldSoft],
-                                   startPoint: .leading, endPoint: .trailing)
-                )
-                .foregroundStyle(.black)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .opacity(canSubmit ? 1 : 0.5)
-            }
-            .disabled(!canSubmit || auth.isLoading)
-
-            Button {
-                withAnimation {
-                    isRegistering.toggle()
-                    confirmPassword = ""
-                }
-            } label: {
-                Text(isRegistering
-                     ? "Already have an account? Sign in"
-                     : "New here? Create an account")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.gold)
-            }
-
-            if !isRegistering {
-                Button("Forgot password?") {
-                    showingResetSheet = true
-                }
-                .font(.footnote)
-                .foregroundStyle(.white.opacity(0.6))
-                .padding(.top, 2)
-            }
-
-            HStack {
-                Rectangle().fill(.white.opacity(0.15)).frame(height: 1)
-                Text("or")
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.5))
-                Rectangle().fill(.white.opacity(0.15)).frame(height: 1)
-            }
-            .padding(.top, 8)
-
-            Button {
-                auth.continueAsGuest()
-            } label: {
-                Text("Continue as Guest")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .foregroundStyle(Theme.gold)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12)
-                            .stroke(Theme.gold.opacity(0.6), lineWidth: 1)
-                    )
-            }
-        }
-        .padding(.horizontal, 24)
         .sheet(isPresented: $showingResetSheet) {
             PasswordResetSheet()
                 .environment(auth)
         }
     }
 
-    private func label(_ text: String) -> some View {
-        Text(text)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.white.opacity(0.7))
-            .frame(maxWidth: .infinity, alignment: .leading)
+    // MARK: - Hero
+
+    /// Cinema photo pinned to the top, fading into the dark background.
+    /// The photo is an overlay on a flexible `Color.clear` so its (oversized,
+    /// scaledToFill) intrinsic width can't widen the layout and push the form
+    /// past the screen edges.
+    private var heroBackground: some View {
+        VStack(spacing: 0) {
+            Color.clear
+                .frame(height: 420)
+                .overlay {
+                    Image("TheaterBackground")
+                        .resizable()
+                        .scaledToFill()
+                }
+                .clipped()
+                .overlay(
+                    LinearGradient(
+                        colors: [Theme.background.opacity(0.3),
+                                 Theme.background.opacity(0.75),
+                                 Theme.background],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                )
+                .overlay(Theme.background.opacity(0.2))
+            Spacer()
+        }
+        .ignoresSafeArea(edges: .top)
+    }
+
+    private var hero: some View {
+        VStack(spacing: 10) {
+            MovieBuffScriptLogo(fontSize: 44)
+            VStack(spacing: 6) {
+                Text(isRegistering ? "JOIN THE SHOW" : "WELCOME BACK")
+                    .font(.marqueeLabel)
+                    .tracking(4)
+                    .foregroundStyle(Theme.gold)
+                Text(isRegistering ? "Create your account" : "Sign in to continue")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: - Fields
+
+    private var fields: some View {
+        VStack(spacing: 12) {
+            if isRegistering {
+                inputRow(icon: "envelope.fill") {
+                    TextField("", text: $email, prompt: fieldPrompt("Email"))
+                        .textContentType(.emailAddress)
+                        #if os(iOS)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .autocorrectionDisabled()
+                }
+                inputRow(icon: "person.fill") {
+                    TextField("", text: $displayName, prompt: fieldPrompt("Display name"))
+                        .textContentType(.username)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .autocorrectionDisabled()
+                }
+            } else {
+                inputRow(icon: "person.fill") {
+                    TextField("", text: $loginIdentifier,
+                              prompt: fieldPrompt("Email or display name"))
+                        .textContentType(.username)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .autocorrectionDisabled()
+                }
+            }
+
+            inputRow(icon: "lock.fill", error: passwordTooShort) {
+                SecureField("", text: $password, prompt: fieldPrompt("Password"))
+                    .textContentType(isRegistering ? .newPassword : .password)
+            }
+            if passwordTooShort {
+                hint("Password must be at least 8 characters.")
+            }
+
+            if isRegistering {
+                inputRow(icon: "lock.fill", error: passwordMismatch) {
+                    SecureField("", text: $confirmPassword, prompt: fieldPrompt("Confirm password"))
+                        .textContentType(.newPassword)
+                }
+                if passwordMismatch {
+                    hint("Passwords do not match.")
+                }
+            }
+        }
+    }
+
+    // MARK: - Buttons
+
+    private var primaryButton: some View {
+        Button {
+            Task { await submit() }
+        } label: {
+            HStack(spacing: 8) {
+                if auth.isLoading { ProgressView().tint(.black) }
+                Text(isRegistering ? "Create Account" : "Sign In")
+                    .font(.headline)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
+            .background(
+                LinearGradient(colors: [Theme.gold, Theme.goldSoft],
+                               startPoint: .leading, endPoint: .trailing),
+                in: Capsule()
+            )
+            .foregroundStyle(.black)
+            .opacity(canSubmit ? 1 : 0.45)
+        }
+        .disabled(!canSubmit || auth.isLoading)
+        .padding(.top, 4)
+    }
+
+    private var secondaryLinks: some View {
+        VStack(spacing: 10) {
+            Button {
+                withAnimation { isRegistering.toggle(); confirmPassword = "" }
+            } label: {
+                Text(isRegistering
+                     ? "Already have an account? Sign in"
+                     : "New here? Create an account")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Theme.gold)
+            }
+            if !isRegistering {
+                Button("Forgot password?") { showingResetSheet = true }
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+        }
+    }
+
+    private var guestSection: some View {
+        VStack(spacing: 16) {
+            HStack(spacing: 12) {
+                Rectangle().fill(.white.opacity(0.12)).frame(height: 1)
+                Text("or").font(.caption).foregroundStyle(.white.opacity(0.45))
+                Rectangle().fill(.white.opacity(0.12)).frame(height: 1)
+            }
+
+            Button {
+                auth.continueAsGuest()
+            } label: {
+                Text("Continue as Guest")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    .background(.white.opacity(0.06), in: Capsule())
+                    .overlay(
+                        Capsule().stroke(.white.opacity(0.18), lineWidth: 1)
+                    )
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    // MARK: - Field building blocks
+
+    @ViewBuilder
+    private func inputRow<Field: View>(
+        icon: String,
+        error: Bool = false,
+        @ViewBuilder field: () -> Field
+    ) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.subheadline)
+                .foregroundStyle(Theme.gold.opacity(0.85))
+                .frame(width: 22)
+            field()
+                .foregroundStyle(.white)
+                .tint(Theme.gold)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 15)
+        .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(error ? Color.red.opacity(0.7) : Color.white.opacity(0.12), lineWidth: 1)
+        )
+    }
+
+    private func fieldPrompt(_ text: String) -> Text {
+        Text(text).foregroundColor(.white.opacity(0.4))
     }
 
     private func hint(_ text: String) -> some View {
@@ -251,19 +303,7 @@ struct AuthView: View {
     }
 }
 
-private struct FieldStyle: ViewModifier {
-    var highlightError: Bool = false
-
-    func body(content: Content) -> some View {
-        content
-            .padding()
-            .background(.white.opacity(0.08))
-            .foregroundStyle(.white)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(highlightError ? Color.red.opacity(0.7) : Color.clear,
-                            lineWidth: 1)
-            )
-    }
+#Preview {
+    AuthView()
+        .environment(AuthStore())
 }

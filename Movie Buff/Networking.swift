@@ -236,6 +236,10 @@ struct MovieService {
         )
     }
 
+    func feed() async throws -> FeedResponse {
+        try await client.request(path: "/movies/feed", authorized: true)
+    }
+
     func browse(category: String?, page: Int) async throws -> MovieSearchResponse {
         var query: [URLQueryItem] = [URLQueryItem(name: "page", value: String(page))]
         if let category, !category.isEmpty {
