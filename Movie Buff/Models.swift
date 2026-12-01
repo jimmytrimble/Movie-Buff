@@ -574,3 +574,40 @@ struct SendMessageRequest: Codable {
     let movie: MessageMovieDTO?
 }
 
+// MARK: - Browse feed
+
+struct FeedItem: Codable, Identifiable, Hashable {
+    let imdbID: String
+    let title: String
+    let year: String?
+    let poster: String?
+    let friendsSaved: Int?
+    let friendsWatched: Int?
+
+    var id: String { imdbID }
+
+    enum CodingKeys: String, CodingKey {
+        case imdbID
+        case title = "Title"
+        case year = "Year"
+        case poster = "Poster"
+        case friendsSaved
+        case friendsWatched
+    }
+
+    var summary: MovieSummary {
+        MovieSummary(title: title, year: year, imdbID: imdbID, type: nil, poster: poster)
+    }
+}
+
+struct FeedSection: Codable, Identifiable, Hashable {
+    let id: String
+    let title: String
+    let kind: String   // "carousel" | "friends"
+    let items: [FeedItem]
+}
+
+struct FeedResponse: Codable {
+    let sections: [FeedSection]
+}
+

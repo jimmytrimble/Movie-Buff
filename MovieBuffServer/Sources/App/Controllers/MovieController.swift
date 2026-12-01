@@ -10,6 +10,7 @@ struct MovieController: RouteCollection {
         let movies = protected.grouped("movies")
         movies.get("search", use: search)
         movies.get("browse", use: browse)
+        movies.get("feed", use: feed)
         movies.get("categories", use: categories)
         movies.get(":imdbID", use: detail)
 
@@ -49,6 +50,137 @@ struct MovieController: RouteCollection {
         let page = max(req.query[Int.self, at: "page"] ?? 1, 1)
         let category = req.query[String.self, at: "category"]
         return try await Self.browseMovies(category: category, page: page, req: req)
+    }
+
+    // MARK: - Feed
+
+    /// Personalized Browse feed: a list of titled sections (carousels). Reuses the
+    /// existing personalization pipeline and adds anonymous friend activity.
+    @Sendable
+    func feed(req: Request) async throws -> FeedResponse {
+        let user = try req.auth.require(User.self)
+        let userID = try user.requireID()
+        let watchmode = try WatchModeService.make(for: req)
+        let omdb = try OMDBService.make(for: req)
+
+        var sections: [FeedSectionDTO] = []
+
+        // 1. Recommended for you — personalized blend.
+        if let rec = try? await Self.smartPopular(page: 1, req: req), !rec.results.isEmpty {
+            sections.append(FeedSectionDTO(
+                id: "recommended",
+                title: "Recommended for you",
+                kind: "carousel",
+                items: rec.results.prefix(15).map {
+                    FeedItemDTO(imdbID: $0.imdbID, title: $0.title, year: $0.year, poster: $0.poster)
+                }
+            ))
+        }
+
+        // 2. Popular now — WatchMode global popular.
+        if let popular = try? await WatchModeCache.shared.popularTitles(page: 1, using: watchmode) {
+            let ids = Array(popular.titles.compactMap(\.imdbID).prefix(20))
+            let items = await Self.hydrate(ids: ids, omdb: omdb, limit: 15)
+            if !items.isEmpty {
+                sections.append(FeedSectionDTO(id: "popular", title: "Popular now", kind: "carousel", items: items))
+            }
+        }
+
+        // 3. From genres you like — top saved genres (up to 2 carousels).
+        let genreIDs = await Self.topGenreIDs(userID: userID, watchmode: watchmode, omdb: omdb, on: req)
+        let allGenres = (try? await WatchModeCache.shared.genres(using: watchmode)) ?? []
+        for genreID in genreIDs.prefix(2) {
+            guard let list = try? await WatchModeCache.shared.listTitles(genreID: genreID, page: 1, using: watchmode) else { continue }
+            let ids = Array(list.titles.compactMap(\.imdbID).prefix(20))
+            let items = await Self.hydrate(ids: ids, omdb: omdb, limit: 15)
+            guard !items.isEmpty else { continue }
+            let name = allGenres.first(where: { $0.id == genreID })?.name ?? "your taste"
+            sections.append(FeedSectionDTO(id: "genre-\(genreID)", title: "Because you like \(name)", kind: "carousel", items: items))
+        }
+
+        // 4. Among your friends — anonymous saved/watched counts (privacy-aware).
+        if let friends = try? await Self.friendsActivity(userID: userID, omdb: omdb, on: req), !friends.items.isEmpty {
+            sections.append(friends)
+        }
+
+        return FeedResponse(sections: sections)
+    }
+
+    /// Hydrates imdbIDs into feed items via the shared OMDB detail cache, in order.
+    private static func hydrate(ids: [String], omdb: OMDBService, limit: Int) async -> [FeedItemDTO] {
+        var out: [FeedItemDTO] = []
+        for id in ids {
+            if out.count >= limit { break }
+            if let d = try? await OMDBDetailCache.shared.detail(for: id, using: omdb) {
+                out.append(FeedItemDTO(imdbID: d.imdbID, title: d.title, year: d.year, poster: d.poster))
+            }
+        }
+        return out
+    }
+
+    /// "Among your friends": for the caller's accepted friends, tally how many have
+    /// each title saved (only friends whose Saved-list visibility isn't "private")
+    /// and watched (all friends — watched has no visibility setting). Excludes titles
+    /// the caller already saved/watched. Returns counts only — never names or IDs.
+    private static func friendsActivity(userID: User.IDValue, omdb: OMDBService, on req: Request) async throws -> FeedSectionDTO {
+        let db = req.db
+        let friendships = try await Friendship.query(on: db)
+            .filter(\.$status == .accepted)
+            .group(.or) { or in
+                or.filter(\.$requester.$id == userID)
+                or.filter(\.$addressee.$id == userID)
+            }
+            .all()
+        let friendIDs = friendships.map { $0.$requester.id == userID ? $0.$addressee.id : $0.$requester.id }
+        guard !friendIDs.isEmpty else {
+            return FeedSectionDTO(id: "friends", title: "Among your friends", kind: "friends", items: [])
+        }
+
+        // Friends whose saved list may be counted (visibility isn't "private").
+        let friends = try await User.query(on: db).filter(\.$id ~~ friendIDs).all()
+        let savedEligibleIDs = try friends
+            .filter { $0.savedVisibility != "private" }
+            .map { try $0.requireID() }
+
+        // Exclude what the caller already has (feed is for discovery).
+        let mySaved = Set(try await SavedMovie.query(on: db).filter(\.$user.$id == userID).all().map(\.imdbID))
+        let myWatched = Set(try await WatchedMovie.query(on: db).filter(\.$user.$id == userID).all().map(\.imdbID))
+        let mine = mySaved.union(myWatched)
+
+        // Count distinct friends per title.
+        var savedByTitle: [String: Set<UUID>] = [:]
+        if !savedEligibleIDs.isEmpty {
+            for row in try await SavedMovie.query(on: db).filter(\.$user.$id ~~ savedEligibleIDs).all() {
+                savedByTitle[row.imdbID, default: []].insert(row.$user.id)
+            }
+        }
+        var watchedByTitle: [String: Set<UUID>] = [:]
+        for row in try await WatchedMovie.query(on: db).filter(\.$user.$id ~~ friendIDs).all() {
+            watchedByTitle[row.imdbID, default: []].insert(row.$user.id)
+        }
+
+        var combined: [String: (saved: Int, watched: Int)] = [:]
+        for (id, set) in savedByTitle { combined[id, default: (0, 0)].saved = set.count }
+        for (id, set) in watchedByTitle { combined[id, default: (0, 0)].watched = set.count }
+
+        let ranked = combined
+            .filter { !mine.contains($0.key) }
+            .sorted { ($0.value.saved + $0.value.watched) > ($1.value.saved + $1.value.watched) }
+            .prefix(15)
+
+        var items: [FeedItemDTO] = []
+        for (imdbID, counts) in ranked {
+            guard let d = try? await OMDBDetailCache.shared.detail(for: imdbID, using: omdb) else { continue }
+            items.append(FeedItemDTO(
+                imdbID: d.imdbID,
+                title: d.title,
+                year: d.year,
+                poster: d.poster,
+                friendsSaved: counts.saved > 0 ? counts.saved : nil,
+                friendsWatched: counts.watched > 0 ? counts.watched : nil
+            ))
+        }
+        return FeedSectionDTO(id: "friends", title: "Among your friends", kind: "friends", items: items)
     }
 
     /// Shared browse pipeline used by both `/movies/browse` and `WatchPartyController`.

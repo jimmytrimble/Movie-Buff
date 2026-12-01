@@ -88,8 +88,30 @@ final class BrowseFeedStore {
     var isLoadingBrowse = false
     var isLoadingMore = false
 
+    // Personalized Browse feed (shown when no category filter is selected).
+    var sections: [FeedSection] = []
+    var isLoadingFeed = false
+    private var feedLoaded = false
+
     private var feeds: [String: Feed] = [:]
     private let service = MovieService()
+
+    func loadFeedIfNeeded() async {
+        guard !feedLoaded else { return }
+        await reloadFeed()
+    }
+
+    func reloadFeed() async {
+        isLoadingFeed = true
+        defer { isLoadingFeed = false }
+        do {
+            sections = try await service.feed().sections
+            feedLoaded = true
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
 
     private func key(for category: String?) -> String {
         category ?? "__all__"
@@ -195,6 +217,8 @@ struct BrowseView: View {
         searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     }
     private var isSearchingMode: Bool { !trimmedQuery.isEmpty }
+    /// The personalized feed shows on the default Browse view (no search, no category filter).
+    private var showFeed: Bool { !isSearchingMode && selectedCategory == nil }
     private var browseMovies: [MovieSummary] {
         browseFeed.movies(for: selectedCategory)
     }
@@ -220,16 +244,23 @@ struct BrowseView: View {
                     } else {
                         searchScopePicker
                     }
-                    sectionHeader
-                    content
-                    if isLoadingMore, isSearchingMode == false || searchScope == .movies {
-                        ProgressView().tint(Theme.accent).padding(.vertical, 12)
-                            .frame(maxWidth: .infinity)
+                    if showFeed {
+                        feedContent
+                    } else {
+                        sectionHeader
+                        content
+                        if isLoadingMore, isSearchingMode == false || searchScope == .movies {
+                            ProgressView().tint(Theme.accent).padding(.vertical, 12)
+                                .frame(maxWidth: .infinity)
+                        }
                     }
                 }
                 .padding(.bottom, 32)
             }
-            .refreshable { await browseFeed.reload(category: selectedCategory) }
+            .refreshable {
+                if showFeed { await browseFeed.reloadFeed() }
+                else { await browseFeed.reload(category: selectedCategory) }
+            }
         }
         .navigationTitle("")
         #if os(iOS)
@@ -242,6 +273,7 @@ struct BrowseView: View {
         .task { await browseFeed.loadCategoriesIfNeeded() }
         .task(id: SearchTaskKey(query: trimmedQuery, scope: searchScope)) { await runSearch() }
         .task(id: selectedCategory) { await browseFeed.loadIfNeeded(category: selectedCategory) }
+        .task { await browseFeed.loadFeedIfNeeded() }
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Image("MovieBuffClear")
@@ -387,6 +419,25 @@ struct BrowseView: View {
     }
 
     @ViewBuilder
+    private var feedContent: some View {
+        if browseFeed.sections.isEmpty {
+            if browseFeed.isLoadingFeed {
+                loadingState
+            } else if let errorMessage {
+                errorState(errorMessage)
+            } else {
+                emptyResults(message: "Nothing to show yet. Save a few movies to personalize your feed.")
+            }
+        } else {
+            LazyVStack(alignment: .leading, spacing: 24) {
+                ForEach(browseFeed.sections) { section in
+                    FeedCarousel(section: section)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
     private var moviesContent: some View {
         if let errorMessage {
             errorState(errorMessage)
@@ -490,7 +541,8 @@ struct BrowseView: View {
             isSearching = false
             return
         }
-        try? await Task.sleep(nanoseconds: 300_000_000)
+        // Short debounce so results update ~live as the user types.
+        try? await Task.sleep(nanoseconds: 200_000_000)
         guard !Task.isCancelled else { return }
 
         isSearching = true
@@ -508,6 +560,14 @@ struct BrowseView: View {
             }
         } catch is CancellationError {
             return
+        } catch let error as APIError {
+            // A partial title mid-typing makes OMDB return 404 ("Movie not found" /
+            // "Too many results"). That's not a real error — show no results, not a banner.
+            if case .server(let status, _) = error, status == 404 {
+                if searchScope == .movies { searchResults = [] } else { peopleResults = [] }
+            } else {
+                searchError = error.localizedDescription
+            }
         } catch {
             searchError = error.localizedDescription
         }
@@ -544,6 +604,63 @@ private struct CategoryChip: View {
                 )
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// One horizontal row in the Browse feed: a section title + a scroll of poster cards.
+private struct FeedCarousel: View {
+    let section: FeedSection
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(section.title)
+                .font(.sectionTitle)
+                .foregroundStyle(.white)
+                .padding(.horizontal)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(section.items) { item in
+                        NavigationLink(value: item.summary) {
+                            FeedCard(item: item)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal)
+            }
+        }
+    }
+}
+
+/// A single poster in a feed carousel, with an optional anonymous friend-activity caption.
+private struct FeedCard: View {
+    let item: FeedItem
+    private let width: CGFloat = 120
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            MoviePosterCard(movie: item.summary)
+            if let caption = friendCaption {
+                Label(caption, systemImage: "person.2.fill")
+                    .labelStyle(.titleAndIcon)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Theme.gold)
+                    .lineLimit(1)
+            }
+        }
+        .frame(width: width)
+    }
+
+    private var friendCaption: String? {
+        var parts: [String] = []
+        if let saved = item.friendsSaved, saved > 0 {
+            parts.append("\(saved) saved")
+        }
+        if let watched = item.friendsWatched, watched > 0 {
+            parts.append("\(watched) watched")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
 

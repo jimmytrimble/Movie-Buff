@@ -582,8 +582,11 @@ private struct YouTubePlayerView: UIViewRepresentable {
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
             <style>
               html, body { margin: 0; padding: 0; background: #000; height: 100%; overflow: hidden; }
-              .wrap { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-                      width: 100vw; height: 100vh; }
+              /* Size the player to the video's own 16:9 box, centered vertically, so
+                 YouTube's title/channel chrome sits at the top edge of the video —
+                 not in the black bar at the top of the screen. */
+              .wrap { position: absolute; top: 50%; left: 0; transform: translateY(-50%);
+                      width: 100vw; height: 56.25vw; }
               #player { width: 100%; height: 100%; border: 0; }
             </style>
           </head>
@@ -600,7 +603,7 @@ private struct YouTubePlayerView: UIViewRepresentable {
                   playerVars: {
                     autoplay: 1, mute: 1, playsinline: 1, controls: 0,
                     modestbranding: 1, rel: 0, loop: 1, playlist: '\(videoID)',
-                    enablejsapi: 1
+                    enablejsapi: 1, iv_load_policy: 3, fs: 0, disablekb: 1
                   },
                   events: {
                     onError: function(e) {

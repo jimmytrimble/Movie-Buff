@@ -52,6 +52,22 @@ struct AuthController: RouteCollection {
             passwordHash: try Bcrypt.hash(body.password),
             displayName: body.displayName
         )
+
+        // Launch promo: the first N accounts become "founders" with complimentary
+        // premium. Limit is configurable via FOUNDER_LIMIT (default 50). Counted
+        // just before insert — a small race near the cutoff is acceptable ("~50").
+        let founderLimit = Int(Environment.get("FOUNDER_LIMIT") ?? "50") ?? 50
+        let existingUserCount = try await User.query(on: req.db).count()
+        if existingUserCount < founderLimit {
+            user.subscriptionProvider = "founder"
+            user.subscriptionProductID = "founder"
+            // Far-future expiry so founders keep premium indefinitely. (Apple
+            // webhooks match on subscriptionOriginalID, which stays nil here, so
+            // they won't disturb founder grants.)
+            user.subscriptionExpiresAt = Calendar.current.date(byAdding: .year, value: 100, to: Date())
+                ?? Date().addingTimeInterval(100 * 365 * 24 * 60 * 60)
+        }
+
         try await user.save(on: req.db)
 
         let token = try user.generateToken()
