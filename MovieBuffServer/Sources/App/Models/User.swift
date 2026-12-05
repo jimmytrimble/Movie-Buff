@@ -16,6 +16,10 @@ final class User: Model, @unchecked Sendable {
     @OptionalField(key: "subscription_expires_at") var subscriptionExpiresAt: Date?
     @OptionalField(key: "subscription_original_id") var subscriptionOriginalID: String?
     @OptionalField(key: "subscription_product_id") var subscriptionProductID: String?
+    /// Manual admin override of access tier. Set to "paid" to force premium or
+    /// "free" to force free, regardless of subscription state. Nil = use the
+    /// subscription fields normally. Edit this column directly in the DB.
+    @OptionalField(key: "tier_override") var tierOverride: String?
 
     // Profile — a general (non-premium) feature.
     @OptionalField(key: "bio") var bio: String?
@@ -34,8 +38,15 @@ final class User: Model, @unchecked Sendable {
     @Children(for: \.$user) var savedMovies: [SavedMovie]
     @Children(for: \.$user) var tokens: [UserToken]
 
-    /// True when the user has an unexpired premium subscription.
+    /// True when the user has premium access. A manual `tierOverride` always wins:
+    /// "paid" forces premium on, "free" forces it off. Otherwise falls back to the
+    /// subscription expiry.
     var isPremium: Bool {
+        switch tierOverride?.lowercased() {
+        case "paid": return true
+        case "free": return false
+        default: break
+        }
         guard let expiry = subscriptionExpiresAt else { return false }
         return expiry > Date()
     }

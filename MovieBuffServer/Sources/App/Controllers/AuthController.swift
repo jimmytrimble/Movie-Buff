@@ -222,6 +222,7 @@ struct AuthController: RouteCollection {
             .filter(\.$user.$id == userID)
             .delete()
 
+        req.logger.info("Password reset completed for \(user.email)")
         return .noContent
     }
 
