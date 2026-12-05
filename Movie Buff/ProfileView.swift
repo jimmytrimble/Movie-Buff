@@ -576,6 +576,8 @@ struct AccountSettingsView: View {
     @State private var isSaving = false
     @State private var errorMessage: String?
     @State private var successMessage: String?
+    @State private var showingDeleteConfirm = false
+    @State private var isDeleting = false
 
     private var currentEmail: String { auth.user?.email ?? "" }
     private var currentDisplayName: String { auth.user?.displayName ?? "" }
@@ -645,9 +647,27 @@ struct AccountSettingsView: View {
                     if let errorMessage { banner(text: errorMessage, color: .red) }
 
                     signOutButton.padding(.top, 8)
+
+                    section(title: "Danger Zone") {
+                        Text("Permanently delete your account and all your data. This can't be undone.")
+                            .font(.caption).foregroundStyle(.white.opacity(0.5))
+                        deleteAccountButton
+                    }
                 }
                 .padding()
             }
+        }
+        .confirmationDialog(
+            "Delete your account?",
+            isPresented: $showingDeleteConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Delete Account", role: .destructive) {
+                Task { await deleteAccount() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This permanently deletes your profile, lists, comments, messages, and friends. This can't be undone.")
         }
         .navigationTitle("Account & Security")
         #if os(iOS)
@@ -687,6 +707,35 @@ struct AccountSettingsView: View {
             .foregroundStyle(.red)
         }
         .buttonStyle(.plain)
+    }
+
+    private var deleteAccountButton: some View {
+        Button {
+            showingDeleteConfirm = true
+        } label: {
+            HStack {
+                if isDeleting { ProgressView().tint(.red) }
+                else { Image(systemName: "trash.fill") }
+                Text("Delete Account").font(.headline)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .background(Color.red.opacity(0.9), in: RoundedRectangle(cornerRadius: 12))
+            .foregroundStyle(.white)
+        }
+        .buttonStyle(.plain)
+        .disabled(isDeleting)
+    }
+
+    private func deleteAccount() async {
+        isDeleting = true
+        defer { isDeleting = false }
+        do {
+            try await auth.deleteAccount()
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     private func fieldLabel(_ text: String) -> some View {

@@ -25,7 +25,8 @@ struct MovieController: RouteCollection {
         // Premium: resolve movie/TV titles to real OMDB entries. Titles are
         // extracted on-device (Foundation Models) by the Share Extension; the
         // server only matches them against OMDB for imdbIDs + posters.
-        premium.post("movies", "resolve", use: resolve)
+        premium.grouped(RateLimitMiddleware(limit: 20, window: 60, scope: "resolve"))
+            .post("movies", "resolve", use: resolve)
 
         // Premium: "watched" list — tracks titles the user has already seen.
         // Independent of the saved list, so a movie can be in both.
@@ -512,9 +513,14 @@ struct MovieController: RouteCollection {
         _ = try req.auth.require(User.self)
         let body = try req.content.decode(ResolveTitlesRequest.self)
 
-        // Drop blanks and cap the count so a client can't fan out OMDB calls.
+        // Treat the incoming titles as untrusted (a client could be tampered with):
+        // trim, cap each title's length, drop blanks, and cap the count so a client
+        // can't fan out expensive OMDB calls.
         let titles = body.titles
-            .map { TitleInput(title: $0.title.trimmingCharacters(in: .whitespacesAndNewlines), year: $0.year) }
+            .map { TitleInput(
+                title: String($0.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120)),
+                year: $0.year
+            ) }
             .filter { !$0.title.isEmpty }
             .prefix(15)
         guard !titles.isEmpty else {

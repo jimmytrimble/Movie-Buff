@@ -217,11 +217,15 @@ private struct NewMessageSheet: View {
 struct ChatView: View {
     let otherUser: UserDTO
 
+    @Environment(\.dismiss) private var dismiss
+
     @State private var messages: [MessageDTO] = []
     @State private var draft = ""
     @State private var isSending = false
     @State private var errorMessage: String?
     @State private var showingMoviePicker = false
+    @State private var showingBlock = false
+    @State private var showingReport = false
 
     private let service = MessageService()
 
@@ -255,13 +259,26 @@ struct ChatView: View {
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                NavigationLink {
-                    PublicProfileView(userID: otherUser.id, preloadedName: otherUser.displayLabel)
+                Menu {
+                    NavigationLink {
+                        PublicProfileView(userID: otherUser.id, preloadedName: otherUser.displayLabel)
+                    } label: {
+                        Label("View Profile", systemImage: "person.crop.circle")
+                    }
+                    Divider()
+                    Button(role: .destructive) { showingBlock = true } label: {
+                        Label("Block", systemImage: "hand.raised.fill")
+                    }
+                    Button(role: .destructive) { showingReport = true } label: {
+                        Label("Report", systemImage: "flag.fill")
+                    }
                 } label: {
-                    Image(systemName: "person.crop.circle").foregroundStyle(Theme.accent)
+                    Image(systemName: "ellipsis.circle").foregroundStyle(Theme.accent)
                 }
             }
         }
+        .userSafetyActions(user: otherUser, showingBlock: $showingBlock,
+                           showingReport: $showingReport, onBlocked: { dismiss() })
         .sheet(isPresented: $showingMoviePicker) {
             MoviePickerSheet { movie in
                 showingMoviePicker = false

@@ -10,6 +10,7 @@ struct PublicProfileView: View {
 
     @Environment(AuthStore.self) private var auth
     @Environment(SubscriptionStore.self) private var subscriptions
+    @Environment(\.dismiss) private var dismiss
 
     @State private var profile: ProfileDTO?
     @State private var isLoading = false
@@ -21,6 +22,15 @@ struct PublicProfileView: View {
     @State private var requestSent = false
     @State private var showingWatchParty = false
     @State private var activeParty: WatchPartyDTO?
+    @State private var showingBlock = false
+    @State private var showingReport = false
+
+    /// Block/report target — works even before the full profile loads.
+    private var safetyTarget: UserDTO {
+        profile?.user ?? UserDTO(id: userID, email: "", displayName: preloadedName,
+                                 bio: nil, isPublic: nil, avatarBase64: nil)
+    }
+    private var isViewingSelf: Bool { profile?.isSelf == true }
 
     private let profileService = ProfileService()
     private let friendService = FriendService()
@@ -57,6 +67,24 @@ struct PublicProfileView: View {
         .toolbarBackground(Theme.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbar {
+            if !isViewingSelf {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button(role: .destructive) { showingBlock = true } label: {
+                            Label("Block", systemImage: "hand.raised.fill")
+                        }
+                        Button(role: .destructive) { showingReport = true } label: {
+                            Label("Report", systemImage: "flag.fill")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle").foregroundStyle(Theme.accent)
+                    }
+                }
+            }
+        }
+        .userSafetyActions(user: safetyTarget, showingBlock: $showingBlock,
+                           showingReport: $showingReport, onBlocked: { dismiss() })
         .navigationDestination(for: MovieSummary.self) { movie in
             MovieDetailView(imdbID: movie.imdbID)
         }
@@ -195,5 +223,68 @@ struct PublicProfileView: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+// MARK: - User safety (block / report) — shared by chat & profile
+
+enum ReportReason: String, CaseIterable, Identifiable {
+    case spam, harassment, inappropriate, impersonation, other
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .spam: return "Spam"
+        case .harassment: return "Harassment or bullying"
+        case .inappropriate: return "Inappropriate content"
+        case .impersonation: return "Impersonation"
+        case .other: return "Something else"
+        }
+    }
+}
+
+/// Adds Block/Report confirmation dialogs for a user. Pair with a toolbar menu
+/// that toggles the bindings.
+struct UserSafetyActions: ViewModifier {
+    let user: UserDTO
+    @Binding var showingBlock: Bool
+    @Binding var showingReport: Bool
+    var onBlocked: () -> Void = {}
+
+    private let service = SafetyService()
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog("Block \(user.displayLabel)?",
+                                isPresented: $showingBlock, titleVisibility: .visible) {
+                Button("Block", role: .destructive) {
+                    Task { try? await service.block(userID: user.id); onBlocked() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("They won't be able to message you, and you won't see each other's profiles.")
+            }
+            .confirmationDialog("Report \(user.displayLabel)",
+                                isPresented: $showingReport, titleVisibility: .visible) {
+                ForEach(ReportReason.allCases) { reason in
+                    Button(reason.label) {
+                        Task { try? await service.reportUser(userID: user.id, reason: reason.label) }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Reports are confidential and reviewed by our team.")
+            }
+    }
+}
+
+extension View {
+    func userSafetyActions(
+        user: UserDTO,
+        showingBlock: Binding<Bool>,
+        showingReport: Binding<Bool>,
+        onBlocked: @escaping () -> Void = {}
+    ) -> some View {
+        modifier(UserSafetyActions(user: user, showingBlock: showingBlock,
+                                   showingReport: showingReport, onBlocked: onBlocked))
     }
 }

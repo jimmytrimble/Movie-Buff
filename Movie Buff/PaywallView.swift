@@ -41,6 +41,7 @@ struct PaywallView: View {
                         }
                         .padding(.horizontal, 24)
 
+                        legalLinks
                         legalFooter
                     }
                     .padding(.vertical, 32)
@@ -169,6 +170,16 @@ struct PaywallView: View {
                 .foregroundStyle(Theme.gold)
                 .padding(.vertical, 6)
         }
+    }
+
+    private var legalLinks: some View {
+        HStack(spacing: 14) {
+            Link("Terms of Use", destination: Config.termsOfUseURL)
+            Text("·").foregroundStyle(.white.opacity(0.3))
+            Link("Privacy Policy", destination: Config.privacyPolicyURL)
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(Theme.gold)
     }
 
     private var legalFooter: some View {

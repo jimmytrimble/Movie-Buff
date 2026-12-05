@@ -574,6 +574,10 @@ struct SendMessageRequest: Codable {
     let movie: MessageMovieDTO?
 }
 
+struct ReportUserRequest: Codable {
+    let reason: String
+}
+
 // MARK: - Browse feed
 
 struct FeedItem: Codable, Identifiable, Hashable {

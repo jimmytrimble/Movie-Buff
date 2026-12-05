@@ -67,6 +67,7 @@ struct AuthView: View {
                     primaryButton
                     secondaryLinks
                     guestSection
+                    legalFooter
                     Spacer(minLength: 24)
                 }
                 .padding(.horizontal, 24)
@@ -250,6 +251,22 @@ struct AuthView: View {
         .padding(.top, 4)
     }
 
+    private var legalFooter: some View {
+        VStack(spacing: 2) {
+            Text("By continuing you agree to our")
+                .foregroundStyle(.white.opacity(0.45))
+            HStack(spacing: 4) {
+                Link("Terms of Use", destination: Config.termsOfUseURL)
+                Text("and").foregroundStyle(.white.opacity(0.45))
+                Link("Privacy Policy", destination: Config.privacyPolicyURL)
+            }
+            .foregroundStyle(Theme.gold)
+        }
+        .font(.caption2)
+        .multilineTextAlignment(.center)
+        .padding(.top, 10)
+    }
+
     // MARK: - Field building blocks
 
     @ViewBuilder
@@ -301,9 +318,4 @@ struct AuthView: View {
             )
         }
     }
-}
-
-#Preview {
-    AuthView()
-        .environment(AuthStore())
 }

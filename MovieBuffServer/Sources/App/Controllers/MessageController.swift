@@ -37,6 +37,9 @@ struct MessageController: RouteCollection {
             .sort(\.$createdAt, .descending)
             .all()
 
+        // Hide conversations with users either party has blocked.
+        let blockedIDs = try await SafetyController.blockedRelatedIDs(for: userID, on: req.db)
+
         // Walk newest→oldest: the first message seen for each other-participant is
         // the latest; tally unread messages addressed to the caller along the way.
         var order: [UUID] = []
@@ -48,6 +51,7 @@ struct MessageController: RouteCollection {
             let iAmSender = message.$sender.id == userID
             let other = iAmSender ? message.recipient : message.sender
             let otherID = try other.requireID()
+            if blockedIDs.contains(otherID) { continue }
 
             if latest[otherID] == nil {
                 latest[otherID] = message
@@ -138,6 +142,9 @@ struct MessageController: RouteCollection {
         }
 
         try await requireAcceptedFriendship(userID: userID, otherID: recipientID, on: req.db)
+        if try await SafetyController.isBlockedBetween(userID, recipientID, on: req.db) {
+            throw Abort(.forbidden, reason: "You can't message this user")
+        }
 
         let message = Message(
             senderID: userID,

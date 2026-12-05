@@ -126,6 +126,11 @@ struct ProfileController: RouteCollection {
             throw Abort(.notFound)
         }
 
+        // A blocked user's profile is hidden from the blocker (and vice-versa).
+        if try await SafetyController.isBlockedBetween(viewerID, targetID, on: req.db) {
+            throw Abort(.notFound)
+        }
+
         let isFriend = try await acceptedFriendshipExists(viewerID, targetID, on: req.db)
         guard target.isPublic || isFriend else {
             throw Abort(.forbidden, reason: "This profile is private")

@@ -203,6 +203,14 @@ struct AuthService {
         )
     }
 
+    func deleteAccount() async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/auth/me",
+            method: "DELETE",
+            authorized: true
+        )
+    }
+
     func forgotPassword(email: String) async throws {
         let _: EmptyResponse = try await client.request(
             path: "/auth/forgot-password",
@@ -664,6 +672,33 @@ struct ProfileService {
             query: [URLQueryItem(name: "q", value: query)],
             authorized: true
         )
+    }
+}
+
+struct SafetyService {
+    let client: APIClient
+    init(client: APIClient = .shared) { self.client = client }
+
+    func block(userID: UUID) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/blocks/\(userID.uuidString)", method: "POST", authorized: true)
+    }
+
+    func unblock(userID: UUID) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/blocks/\(userID.uuidString)", method: "DELETE", authorized: true)
+    }
+
+    func blockedUsers() async throws -> [UserDTO] {
+        try await client.request(path: "/blocks", authorized: true)
+    }
+
+    func reportUser(userID: UUID, reason: String) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/reports/users/\(userID.uuidString)",
+            method: "POST",
+            body: ReportUserRequest(reason: reason),
+            authorized: true)
     }
 }
 

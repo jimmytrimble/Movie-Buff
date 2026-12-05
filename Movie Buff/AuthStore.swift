@@ -140,6 +140,12 @@ final class AuthStore {
         await signOutLocal()
     }
 
+    /// Permanently deletes the account on the server, then clears local session.
+    func deleteAccount() async throws {
+        try await authService.deleteAccount()
+        await signOutLocal()
+    }
+
     /// Re-fetches the current user from the server. Used after a subscription
     /// purchase to pick up the new `isPremium` state.
     func refreshUser() async {
