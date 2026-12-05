@@ -16,6 +16,8 @@ func routes(_ app: Application) throws {
     try app.register(collection: PeopleController())
     try app.register(collection: ProfileController())
     try app.register(collection: MessageController())
+    try app.register(collection: SafetyController())
+    try app.register(collection: LegalController())
 }
 
 struct HealthResponse: Content {

@@ -23,15 +23,32 @@ struct EmailOrDisplayNameAuthenticator: AsyncBasicAuthenticator {
 struct AuthController: RouteCollection {
     func boot(routes: any RoutesBuilder) throws {
         let auth = routes.grouped("auth")
-        auth.post("register", use: register)
-        auth.grouped(EmailOrDisplayNameAuthenticator()).post("login", use: login)
-        auth.post("forgot-password", use: forgotPassword)
-        auth.post("reset-password", use: resetPassword)
+
+        // Throttle unauthenticated auth endpoints per-IP to blunt brute-force and abuse.
+        let limited = auth.grouped(RateLimitMiddleware(limit: 15, window: 60, scope: "auth"))
+        limited.post("register", use: register)
+        limited.grouped(EmailOrDisplayNameAuthenticator()).post("login", use: login)
+        // Password-reset request/confirm get a tighter budget.
+        let resetLimited = auth.grouped(RateLimitMiddleware(limit: 6, window: 60, scope: "auth-reset"))
+        resetLimited.post("forgot-password", use: forgotPassword)
+        resetLimited.post("reset-password", use: resetPassword)
 
         let tokenProtected = auth.grouped(UserToken.authenticator(), User.guardMiddleware())
         tokenProtected.get("me", use: me)
         tokenProtected.post("logout", use: logout)
         tokenProtected.patch("me", use: updateProfile)
+        tokenProtected.delete("me", use: deleteAccount)
+    }
+
+    /// Permanently deletes the signed-in user's account and all their data.
+    /// Every table referencing `users` uses `ON DELETE CASCADE`, so removing the
+    /// user row removes saved/watched movies, comments, friendships, messages,
+    /// shares, device tokens, ratings, blocks, reports, and tokens.
+    @Sendable
+    func deleteAccount(req: Request) async throws -> HTTPStatus {
+        let user = try req.auth.require(User.self)
+        try await user.delete(on: req.db)
+        return .noContent
     }
 
     @Sendable
@@ -161,8 +178,9 @@ struct AuthController: RouteCollection {
         let token = PasswordResetToken(userID: userID, token: code, expiresAt: expiration)
         try await token.save(on: req.db)
 
-        // TODO: wire up SMTP / SendGrid. For now the code is only logged for dev.
-        req.logger.notice("PASSWORD RESET — email=\(user.email) code=\(code) expires=\(expiration)")
+        // Email the code via Resend (see EmailService). If no provider is configured,
+        // this degrades gracefully and never logs the code in production.
+        await EmailService.sendPasswordReset(to: user.email, code: code, on: req)
 
         return .noContent
     }
