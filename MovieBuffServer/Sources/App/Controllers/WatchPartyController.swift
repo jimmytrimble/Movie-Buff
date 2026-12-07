@@ -2,15 +2,20 @@ import Vapor
 import Fluent
 
 struct WatchPartyController: RouteCollection {
+    /// Host + invitees combined is capped at this many people.
+    static let maxPartySize = 8
+
     func boot(routes: any RoutesBuilder) throws {
         let premium = routes
             .grouped(UserToken.authenticator(), User.guardMiddleware(), PremiumMiddleware())
             .grouped("watch-parties")
 
         premium.get(use: listPending)
-        premium.post(use: start)
+        premium.post(use: create)
         premium.get(":partyID", use: get)
-        premium.post(":partyID", "accept", use: accept)
+        premium.post(":partyID", "ready", use: markReady)
+        premium.post(":partyID", "start", use: hostStart)
+        premium.post(":partyID", "invite", use: inviteMore)
         premium.post(":partyID", "decline", use: decline)
         premium.post(":partyID", "vote", use: vote)
         premium.post(":partyID", "continue", use: continueSwiping)
@@ -24,14 +29,22 @@ struct WatchPartyController: RouteCollection {
         let user = try req.auth.require(User.self)
         let userID = try user.requireID()
 
+        // Parties the user is actively part of (not declined / left).
+        let myRows = try await WatchPartyParticipant.query(on: req.db)
+            .filter(\.$user.$id == userID)
+            .filter(\.$status !~ [
+                WatchPartyParticipantStatus.declined.rawValue,
+                WatchPartyParticipantStatus.left.rawValue
+            ])
+            .all()
+        let partyIDs = myRows.map { $0.$party.id }
+        guard !partyIDs.isEmpty else { return [] }
+
         let parties = try await WatchParty.query(on: req.db)
-            .group(.or) { or in
-                or.filter(\.$initiator.$id == userID)
-                or.filter(\.$recipient.$id == userID)
-            }
+            .filter(\.$id ~~ partyIDs)
             .filter(\.$status != WatchPartyStatus.ended.rawValue)
-            .with(\.$initiator)
-            .with(\.$recipient)
+            .with(\.$host)
+            .with(\.$participants) { $0.with(\.$user) }
             .sort(\.$createdAt, .descending)
             .all()
 
@@ -42,13 +55,14 @@ struct WatchPartyController: RouteCollection {
         return out
     }
 
-    // MARK: - Start
+    // MARK: - Create
 
     @Sendable
-    func start(req: Request) async throws -> WatchPartyDTO {
+    func create(req: Request) async throws -> WatchPartyDTO {
         let user = try req.auth.require(User.self)
         let userID = try user.requireID()
-        let body = try req.content.decode(StartWatchPartyRequest.self)
+        let body = try req.content.decode(CreateWatchPartyRequest.self)
+
         guard let sourceEnum = WatchPartySource(rawValue: body.source) else {
             throw Abort(.badRequest, reason: "Invalid source")
         }
@@ -56,13 +70,31 @@ struct WatchPartyController: RouteCollection {
             throw Abort(.badRequest, reason: "genre required when source == \"genre\"")
         }
 
-        try await requireAcceptedFriendship(a: userID, b: body.recipientID, on: req.db)
+        // Dedupe and drop self.
+        var inviteeIDs = Array(Set(body.inviteeIDs)).filter { $0 != userID }
+        guard !inviteeIDs.isEmpty else {
+            throw Abort(.badRequest, reason: "Invite at least one person")
+        }
+        guard inviteeIDs.count <= Self.maxPartySize - 1 else {
+            throw Abort(.badRequest, reason: "A watch party can have up to \(Self.maxPartySize) people")
+        }
 
+        // Make sure the invited users exist and aren't blocked either way.
+        let inviteeUsers = try await User.query(on: req.db).filter(\.$id ~~ inviteeIDs).all()
+        guard inviteeUsers.count == inviteeIDs.count else {
+            throw Abort(.badRequest, reason: "One of the invited users no longer exists")
+        }
+        for id in inviteeIDs {
+            if try await SafetyController.isBlockedBetween(userID, id, on: req.db) {
+                throw Abort(.forbidden, reason: "You can't start a watch party with one of these users")
+            }
+        }
+
+        let participantIDs = [userID] + inviteeIDs
         let deck = try await buildDeck(
             source: sourceEnum,
             genre: body.genre,
-            initiatorID: userID,
-            recipientID: body.recipientID,
+            participantIDs: participantIDs,
             on: req
         )
         if deck.isEmpty {
@@ -71,43 +103,80 @@ struct WatchPartyController: RouteCollection {
 
         let encoded = try JSONEncoder().encode(deck)
         let party = WatchParty(
-            initiatorID: userID,
-            recipientID: body.recipientID,
+            hostID: userID,
             source: sourceEnum,
             genre: body.genre,
             deckJSON: String(data: encoded, encoding: .utf8) ?? "[]"
         )
         try await party.save(on: req.db)
-        try await party.$initiator.load(on: req.db)
-        try await party.$recipient.load(on: req.db)
+        let partyID = try party.requireID()
 
-        await PushService.sendWatchPartyInvite(
-            recipientID: body.recipientID,
-            senderDisplayName: user.displayName,
-            partyID: try party.requireID(),
-            on: req
-        )
+        // Host joins ready; invitees start as invited.
+        try await WatchPartyParticipant(
+            partyID: partyID, userID: userID, status: .ready, isHost: true
+        ).save(on: req.db)
+        for id in inviteeIDs {
+            try await WatchPartyParticipant(
+                partyID: partyID, userID: id, status: .invited, isHost: false
+            ).save(on: req.db)
+        }
 
-        return try await makeDTO(party, currentUserID: userID, on: req.db)
+        for id in inviteeIDs {
+            await PushService.sendWatchPartyInvite(
+                recipientID: id,
+                senderDisplayName: user.displayName,
+                partyID: partyID,
+                on: req
+            )
+        }
+
+        let fresh = try await loadFullParty(partyID, on: req.db)
+        return try await makeDTO(fresh, currentUserID: userID, on: req.db)
     }
 
-    // MARK: - Get / accept / decline / end
+    // MARK: - Get
 
     @Sendable
     func get(req: Request) async throws -> WatchPartyDTO {
-        let (user, party) = try await loadParty(req)
-        return try await makeDTO(party, currentUserID: try user.requireID(), on: req.db)
+        let (_, party, userID) = try await loadParty(req)
+        return try await makeDTO(party, currentUserID: userID, on: req.db)
+    }
+
+    // MARK: - Ready / start
+
+    @Sendable
+    func markReady(req: Request) async throws -> WatchPartyDTO {
+        let (_, party, userID) = try await loadParty(req)
+        guard party.status == WatchPartyStatus.lobby.rawValue else {
+            throw Abort(.badRequest, reason: "This party has already started")
+        }
+        guard let mine = party.participants.first(where: { $0.$user.id == userID }) else {
+            throw Abort(.forbidden)
+        }
+        mine.status = WatchPartyParticipantStatus.ready.rawValue
+        try await mine.save(on: req.db)
+
+        try await autoStartIfEveryoneReady(party, on: req.db)
+        return try await makeDTO(party, currentUserID: userID, on: req.db)
     }
 
     @Sendable
-    func accept(req: Request) async throws -> WatchPartyDTO {
-        let (user, party) = try await loadParty(req)
-        let userID = try user.requireID()
-        guard party.$recipient.id == userID else {
-            throw Abort(.forbidden, reason: "Only the recipient can accept")
+    func hostStart(req: Request) async throws -> WatchPartyDTO {
+        let (_, party, userID) = try await loadParty(req)
+        guard let mine = party.participants.first(where: { $0.$user.id == userID }), mine.isHost else {
+            throw Abort(.forbidden, reason: "Only the host can start the party")
         }
-        guard party.status == WatchPartyStatus.pending.rawValue else {
-            throw Abort(.badRequest, reason: "Party is not pending")
+        guard party.status == WatchPartyStatus.lobby.rawValue else {
+            throw Abort(.badRequest, reason: "This party has already started")
+        }
+        // Everyone who hasn't marked ready gets dropped from this session.
+        for p in party.participants where p.status == WatchPartyParticipantStatus.invited.rawValue {
+            p.status = WatchPartyParticipantStatus.declined.rawValue
+            try await p.save(on: req.db)
+        }
+        let readyCount = party.participants.filter { $0.status == WatchPartyParticipantStatus.ready.rawValue }.count
+        guard readyCount >= 2 else {
+            throw Abort(.badRequest, reason: "You need at least one other person ready to start")
         }
         party.status = WatchPartyStatus.active.rawValue
         try await party.save(on: req.db)
@@ -115,24 +184,79 @@ struct WatchPartyController: RouteCollection {
     }
 
     @Sendable
-    func decline(req: Request) async throws -> HTTPStatus {
-        let (user, party) = try await loadParty(req)
-        let userID = try user.requireID()
-        guard party.$recipient.id == userID else {
-            throw Abort(.forbidden, reason: "Only the recipient can decline")
+    func inviteMore(req: Request) async throws -> WatchPartyDTO {
+        let (user, party, userID) = try await loadParty(req)
+        guard let mine = party.participants.first(where: { $0.$user.id == userID }), mine.isHost else {
+            throw Abort(.forbidden, reason: "Only the host can invite more people")
         }
-        try await party.delete(on: req.db)
+        guard party.status == WatchPartyStatus.lobby.rawValue else {
+            throw Abort(.badRequest, reason: "You can only add people before the party starts")
+        }
+        let body = try req.content.decode(InviteMoreRequest.self)
+        let partyID = try party.requireID()
+
+        let existingIDs = Set(party.participants.map { $0.$user.id })
+        let newIDs = Array(Set(body.inviteeIDs)).filter { $0 != userID && !existingIDs.contains($0) }
+        guard !newIDs.isEmpty else {
+            throw Abort(.badRequest, reason: "No new people to invite")
+        }
+        guard existingIDs.count + newIDs.count <= Self.maxPartySize else {
+            throw Abort(.badRequest, reason: "A watch party can have up to \(Self.maxPartySize) people")
+        }
+        let newUsers = try await User.query(on: req.db).filter(\.$id ~~ newIDs).all()
+        guard newUsers.count == newIDs.count else {
+            throw Abort(.badRequest, reason: "One of the invited users no longer exists")
+        }
+        for id in newIDs {
+            if try await SafetyController.isBlockedBetween(userID, id, on: req.db) {
+                throw Abort(.forbidden, reason: "You can't invite one of these users")
+            }
+        }
+        for id in newIDs {
+            try await WatchPartyParticipant(
+                partyID: partyID, userID: id, status: .invited, isHost: false
+            ).save(on: req.db)
+            await PushService.sendWatchPartyInvite(
+                recipientID: id,
+                senderDisplayName: user.displayName,
+                partyID: partyID,
+                on: req
+            )
+        }
+
+        let fresh = try await loadFullParty(partyID, on: req.db)
+        return try await makeDTO(fresh, currentUserID: userID, on: req.db)
+    }
+
+    // MARK: - Decline / end / leave
+
+    @Sendable
+    func decline(req: Request) async throws -> HTTPStatus {
+        let (_, party, userID) = try await loadParty(req)
+        guard let mine = party.participants.first(where: { $0.$user.id == userID }) else {
+            throw Abort(.forbidden)
+        }
+        if mine.isHost {
+            try await party.delete(on: req.db)   // host cancels the whole party
+        } else {
+            mine.status = WatchPartyParticipantStatus.declined.rawValue
+            try await mine.save(on: req.db)
+        }
         return .noContent
     }
 
     @Sendable
     func end(req: Request) async throws -> HTTPStatus {
-        let (user, party) = try await loadParty(req)
-        let userID = try user.requireID()
-        guard party.$initiator.id == userID || party.$recipient.id == userID else {
+        let (_, party, userID) = try await loadParty(req)
+        guard let mine = party.participants.first(where: { $0.$user.id == userID }) else {
             throw Abort(.forbidden)
         }
-        try await party.delete(on: req.db)
+        if mine.isHost {
+            try await party.delete(on: req.db)
+        } else {
+            mine.status = WatchPartyParticipantStatus.left.rawValue
+            try await mine.save(on: req.db)
+        }
         return .noContent
     }
 
@@ -140,17 +264,12 @@ struct WatchPartyController: RouteCollection {
 
     @Sendable
     func vote(req: Request) async throws -> WatchPartyVoteResult {
-        let (user, party) = try await loadParty(req)
-        let userID = try user.requireID()
+        let (user, party, userID) = try await loadParty(req)
         let body = try req.content.decode(WatchPartyVoteRequest.self)
 
         guard party.status == WatchPartyStatus.active.rawValue else {
             throw Abort(.badRequest, reason: "Party is not active")
         }
-        guard party.$initiator.id == userID || party.$recipient.id == userID else {
-            throw Abort(.forbidden)
-        }
-
         let partyID = try party.requireID()
 
         // Idempotent upsert: if this user already voted on this movie, update the vote.
@@ -163,39 +282,45 @@ struct WatchPartyController: RouteCollection {
             existing.vote = body.vote
             try await existing.save(on: req.db)
         } else {
-            let vote = WatchPartyVote(
-                partyID: partyID,
-                userID: userID,
-                imdbID: body.imdbID,
-                vote: body.vote
-            )
-            try await vote.save(on: req.db)
+            try await WatchPartyVote(
+                partyID: partyID, userID: userID, imdbID: body.imdbID, vote: body.vote
+            ).save(on: req.db)
         }
 
         var matchTriggered = false
-        if body.vote {
-            let opponentID = (party.$initiator.id == userID) ? party.$recipient.id : party.$initiator.id
-            let opponentYes = try await WatchPartyVote.query(on: req.db)
-                .filter(\.$party.$id == partyID)
-                .filter(\.$user.$id == opponentID)
-                .filter(\.$imdbID == body.imdbID)
-                .filter(\.$vote == true)
-                .first()
-            if opponentYes != nil, party.matchedImdbID == nil {
-                party.status = WatchPartyStatus.matched.rawValue
-                party.matchedImdbID = body.imdbID
-                party.initiatorWantsContinue = false
-                party.recipientWantsContinue = false
-                try await party.save(on: req.db)
-                matchTriggered = true
-
-                await PushService.sendWatchPartyMatch(
-                    recipientID: opponentID,
-                    senderDisplayName: user.displayName,
-                    partyID: partyID,
-                    imdbID: body.imdbID,
-                    on: req
-                )
+        if body.vote, party.matchedImdbID == nil {
+            // Active voters = participants who are ready (host included).
+            let readyIDs = party.participants
+                .filter { $0.status == WatchPartyParticipantStatus.ready.rawValue }
+                .map { $0.$user.id }
+            if readyIDs.count >= 2 {
+                let yesVotes = try await WatchPartyVote.query(on: req.db)
+                    .filter(\.$party.$id == partyID)
+                    .filter(\.$imdbID == body.imdbID)
+                    .filter(\.$vote == true)
+                    .filter(\.$user.$id ~~ readyIDs)
+                    .all()
+                let yesUserIDs = Set(yesVotes.map { $0.$user.id })
+                // Match only when EVERY ready participant has swiped right.
+                if yesUserIDs.count == readyIDs.count {
+                    party.status = WatchPartyStatus.matched.rawValue
+                    party.matchedImdbID = body.imdbID
+                    try await party.save(on: req.db)
+                    for p in party.participants where p.wantsContinue {
+                        p.wantsContinue = false
+                        try await p.save(on: req.db)
+                    }
+                    matchTriggered = true
+                    for id in readyIDs where id != userID {
+                        await PushService.sendWatchPartyMatch(
+                            recipientID: id,
+                            senderDisplayName: user.displayName,
+                            partyID: partyID,
+                            imdbID: body.imdbID,
+                            on: req
+                        )
+                    }
+                }
             }
         }
 
@@ -207,65 +332,68 @@ struct WatchPartyController: RouteCollection {
 
     @Sendable
     func continueSwiping(req: Request) async throws -> WatchPartyDTO {
-        let (user, party) = try await loadParty(req)
-        let userID = try user.requireID()
+        let (_, party, userID) = try await loadParty(req)
         guard party.status == WatchPartyStatus.matched.rawValue else {
             throw Abort(.badRequest, reason: "Party is not in matched state")
         }
+        guard let mine = party.participants.first(where: { $0.$user.id == userID }) else {
+            throw Abort(.forbidden)
+        }
+        mine.wantsContinue = true
+        try await mine.save(on: req.db)
 
-        if party.$initiator.id == userID { party.initiatorWantsContinue = true }
-        else if party.$recipient.id == userID { party.recipientWantsContinue = true }
-        else { throw Abort(.forbidden) }
-
-        if party.initiatorWantsContinue && party.recipientWantsContinue {
+        let ready = party.participants.filter { $0.status == WatchPartyParticipantStatus.ready.rawValue }
+        if !ready.isEmpty, ready.allSatisfy({ $0.wantsContinue }) {
             party.status = WatchPartyStatus.active.rawValue
             party.matchedImdbID = nil
-            party.initiatorWantsContinue = false
-            party.recipientWantsContinue = false
+            try await party.save(on: req.db)
+            for p in party.participants where p.wantsContinue {
+                p.wantsContinue = false
+                try await p.save(on: req.db)
+            }
         }
-        try await party.save(on: req.db)
         return try await makeDTO(party, currentUserID: userID, on: req.db)
     }
 
     // MARK: - Helpers
 
-    private func loadParty(_ req: Request) async throws -> (User, WatchParty) {
+    /// Flip a lobby to active once every still-in participant is ready (≥2 of them).
+    private func autoStartIfEveryoneReady(_ party: WatchParty, on db: any Database) async throws {
+        guard party.status == WatchPartyStatus.lobby.rawValue else { return }
+        let inPlay = party.participants.filter {
+            $0.status != WatchPartyParticipantStatus.declined.rawValue
+                && $0.status != WatchPartyParticipantStatus.left.rawValue
+        }
+        let allReady = inPlay.allSatisfy { $0.status == WatchPartyParticipantStatus.ready.rawValue }
+        if allReady, inPlay.count >= 2 {
+            party.status = WatchPartyStatus.active.rawValue
+            try await party.save(on: db)
+        }
+    }
+
+    private func loadFullParty(_ partyID: UUID, on db: any Database) async throws -> WatchParty {
+        let party = try await WatchParty.query(on: db)
+            .filter(\.$id == partyID)
+            .with(\.$host)
+            .with(\.$participants) { $0.with(\.$user) }
+            .first()
+        guard let party else {
+            throw Abort(.notFound)
+        }
+        return party
+    }
+
+    private func loadParty(_ req: Request) async throws -> (User, WatchParty, UUID) {
         let user = try req.auth.require(User.self)
+        let userID = try user.requireID()
         guard let partyID = req.parameters.get("partyID", as: UUID.self) else {
             throw Abort(.badRequest, reason: "Invalid partyID")
         }
-        guard let party = try await WatchParty.query(on: req.db)
-            .filter(\.$id == partyID)
-            .with(\.$initiator)
-            .with(\.$recipient)
-            .first()
-        else {
-            throw Abort(.notFound)
-        }
-        let userID = try user.requireID()
-        guard party.$initiator.id == userID || party.$recipient.id == userID else {
+        let party = try await loadFullParty(partyID, on: req.db)
+        guard party.participants.contains(where: { $0.$user.id == userID }) else {
             throw Abort(.forbidden)
         }
-        return (user, party)
-    }
-
-    private func requireAcceptedFriendship(a: User.IDValue, b: User.IDValue, on db: any Database) async throws {
-        let friendship = try await Friendship.query(on: db)
-            .filter(\.$status == .accepted)
-            .group(.or) { or in
-                or.group(.and) { g in
-                    g.filter(\.$requester.$id == a)
-                    g.filter(\.$addressee.$id == b)
-                }
-                or.group(.and) { g in
-                    g.filter(\.$requester.$id == b)
-                    g.filter(\.$addressee.$id == a)
-                }
-            }
-            .first()
-        if friendship == nil {
-            throw Abort(.forbidden, reason: "You are not friends with this user")
-        }
+        return (user, party, userID)
     }
 
     private func makeDTO(
@@ -286,17 +414,29 @@ struct WatchPartyController: RouteCollection {
             .filter(\.$user.$id == currentUserID)
             .all()
 
+        let participants = try party.participants.map { p in
+            WatchPartyParticipantDTO(
+                user: try UserDTO(p.user),
+                status: p.status,
+                isHost: p.isHost,
+                isReady: p.status == WatchPartyParticipantStatus.ready.rawValue,
+                wantsContinue: p.wantsContinue
+            )
+        }
+        let mine = party.participants.first { $0.$user.id == currentUserID }
+
         return WatchPartyDTO(
             id: partyID,
-            initiator: try UserDTO(party.initiator),
-            recipient: try UserDTO(party.recipient),
+            host: try UserDTO(party.host),
+            participants: participants,
             source: party.source,
             genre: party.genre,
             status: party.status,
             deck: deck,
             matchedImdbID: party.matchedImdbID,
-            initiatorWantsContinue: party.initiatorWantsContinue,
-            recipientWantsContinue: party.recipientWantsContinue,
+            myStatus: mine?.status ?? WatchPartyParticipantStatus.invited.rawValue,
+            isHost: mine?.isHost ?? false,
+            iWantContinue: mine?.wantsContinue ?? false,
             myVotedImdbIDs: myVotes.map(\.imdbID),
             createdAt: party.createdAt
         )
@@ -307,13 +447,12 @@ struct WatchPartyController: RouteCollection {
     private func buildDeck(
         source: WatchPartySource,
         genre: String?,
-        initiatorID: User.IDValue,
-        recipientID: User.IDValue,
+        participantIDs: [User.IDValue],
         on req: Request
     ) async throws -> [WatchPartyDeckEntry] {
         switch source {
         case .shuffle:
-            return try await shuffleDeck(initiatorID: initiatorID, recipientID: recipientID, on: req.db)
+            return try await shuffleDeck(participantIDs: participantIDs, on: req.db)
         case .genre:
             return try await browsedDeck(genre: genre, on: req)
         case .all:
@@ -322,15 +461,11 @@ struct WatchPartyController: RouteCollection {
     }
 
     private func shuffleDeck(
-        initiatorID: User.IDValue,
-        recipientID: User.IDValue,
+        participantIDs: [User.IDValue],
         on db: any Database
     ) async throws -> [WatchPartyDeckEntry] {
         let saved = try await SavedMovie.query(on: db)
-            .group(.or) { or in
-                or.filter(\.$user.$id == initiatorID)
-                or.filter(\.$user.$id == recipientID)
-            }
+            .filter(\.$user.$id ~~ participantIDs)
             .all()
         var seen = Set<String>()
         var entries: [WatchPartyDeckEntry] = []

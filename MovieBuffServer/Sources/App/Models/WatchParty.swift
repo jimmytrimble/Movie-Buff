@@ -8,45 +8,74 @@ enum WatchPartySource: String, Codable {
 }
 
 enum WatchPartyStatus: String, Codable {
-    case pending
-    case active
-    case matched
+    case lobby      // invites sent; waiting for participants to mark ready
+    case active     // everyone ready — swiping
+    case matched    // a title everyone swiped right on was found
     case ended
+}
+
+/// A participant's state within a party. The host is a participant too (ready + isHost).
+enum WatchPartyParticipantStatus: String, Codable {
+    case invited    // notified, hasn't joined yet
+    case ready      // tapped "I'm Ready" (host is ready on create)
+    case declined   // turned the invite down
+    case left       // joined then left an active party
 }
 
 final class WatchParty: Model, @unchecked Sendable {
     static let schema = "watch_parties"
 
     @ID(key: .id) var id: UUID?
-    @Parent(key: "initiator_id") var initiator: User
-    @Parent(key: "recipient_id") var recipient: User
+    @Parent(key: "host_id") var host: User
     @Field(key: "source") var source: String
     @OptionalField(key: "genre") var genre: String?
     @Field(key: "deck_json") var deckJSON: String
     @Field(key: "status") var status: String
     @OptionalField(key: "matched_imdb_id") var matchedImdbID: String?
-    @Field(key: "initiator_wants_continue") var initiatorWantsContinue: Bool
-    @Field(key: "recipient_wants_continue") var recipientWantsContinue: Bool
+    @Children(for: \.$party) var participants: [WatchPartyParticipant]
     @Timestamp(key: "created_at", on: .create) var createdAt: Date?
     @Timestamp(key: "updated_at", on: .update) var updatedAt: Date?
 
     init() {}
 
     init(
-        initiatorID: User.IDValue,
-        recipientID: User.IDValue,
+        hostID: User.IDValue,
         source: WatchPartySource,
         genre: String?,
         deckJSON: String
     ) {
-        self.$initiator.id = initiatorID
-        self.$recipient.id = recipientID
+        self.$host.id = hostID
         self.source = source.rawValue
         self.genre = genre
         self.deckJSON = deckJSON
-        self.status = WatchPartyStatus.pending.rawValue
-        self.initiatorWantsContinue = false
-        self.recipientWantsContinue = false
+        self.status = WatchPartyStatus.lobby.rawValue
+    }
+}
+
+final class WatchPartyParticipant: Model, @unchecked Sendable {
+    static let schema = "watch_party_participants"
+
+    @ID(key: .id) var id: UUID?
+    @Parent(key: "party_id") var party: WatchParty
+    @Parent(key: "user_id") var user: User
+    @Field(key: "status") var status: String
+    @Field(key: "is_host") var isHost: Bool
+    @Field(key: "wants_continue") var wantsContinue: Bool
+    @Timestamp(key: "created_at", on: .create) var createdAt: Date?
+
+    init() {}
+
+    init(
+        partyID: WatchParty.IDValue,
+        userID: User.IDValue,
+        status: WatchPartyParticipantStatus,
+        isHost: Bool
+    ) {
+        self.$party.id = partyID
+        self.$user.id = userID
+        self.status = status.rawValue
+        self.isHost = isHost
+        self.wantsContinue = false
     }
 }
 

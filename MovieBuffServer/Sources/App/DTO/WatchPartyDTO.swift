@@ -8,23 +8,39 @@ struct WatchPartyDeckEntry: Content, Codable {
     let poster: String?
 }
 
-struct StartWatchPartyRequest: Content {
-    let recipientID: UUID
-    let source: String        // "shuffle" | "genre" | "all"
-    let genre: String?        // required when source == "genre"
+struct CreateWatchPartyRequest: Content {
+    let inviteeIDs: [UUID]      // 1...7 — host plus invitees is capped at 8
+    let source: String         // "shuffle" | "genre" | "all"
+    let genre: String?         // required when source == "genre"
+}
+
+struct InviteMoreRequest: Content {
+    let inviteeIDs: [UUID]
+}
+
+struct WatchPartyParticipantDTO: Content {
+    let user: UserDTO
+    let status: String         // invited | ready | declined | left
+    let isHost: Bool
+    let isReady: Bool
+    let wantsContinue: Bool
 }
 
 struct WatchPartyDTO: Content {
     let id: UUID
-    let initiator: UserDTO
-    let recipient: UserDTO
+    let host: UserDTO
+    let participants: [WatchPartyParticipantDTO]
     let source: String
     let genre: String?
     let status: String
     let deck: [WatchPartyDeckEntry]
     let matchedImdbID: String?
-    let initiatorWantsContinue: Bool
-    let recipientWantsContinue: Bool
+    /// The current user's own participant status (invited | ready | …).
+    let myStatus: String
+    /// Whether the current user hosts this party.
+    let isHost: Bool
+    /// Whether the current user has opted to keep swiping after a match.
+    let iWantContinue: Bool
     /// Which imdbIDs the *current* user has already voted on (so client can resume).
     let myVotedImdbIDs: [String]
     let createdAt: Date?
@@ -38,6 +54,6 @@ struct WatchPartyVoteRequest: Content {
 struct WatchPartyVoteResult: Content {
     /// The freshly updated session.
     let party: WatchPartyDTO
-    /// True if this vote created the match (opponent had also voted yes).
+    /// True if this vote created the match (everyone else had also voted yes).
     let matchTriggered: Bool
 }

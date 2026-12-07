@@ -56,6 +56,24 @@ struct HomeView: View {
                 .tabItem { Label("Saved", systemImage: "bookmark.fill") }
                 .toolbarBackground(Theme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
+            NavigationStack {
+                if auth.isPremium {
+                    WatchPartyTabView()
+                } else {
+                    ZStack {
+                        Theme.backgroundGradient.ignoresSafeArea()
+                        ScrollView {
+                            PremiumUpsell(
+                                title: auth.isGuest ? "Sign in to host Watch Parties" : "Premium unlocks Watch Parties",
+                                message: "Pick a movie together — up to 8 people swipe until you all agree."
+                            )
+                        }
+                    }
+                }
+            }
+                .tabItem { Label("Party", systemImage: "popcorn.fill") }
+                .toolbarBackground(Theme.background, for: .tabBar)
+                .toolbarBackground(.visible, for: .tabBar)
             NavigationStack { FriendsView() }
                 .tabItem { Label("Friends", systemImage: "person.2.fill") }
                 .toolbarBackground(Theme.background, for: .tabBar)

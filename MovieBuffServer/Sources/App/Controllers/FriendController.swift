@@ -112,19 +112,25 @@ struct FriendController: RouteCollection {
         let user = try req.auth.require(User.self)
         let userID = try user.requireID()
         let body = try req.content.decode(FriendRequestBody.self)
-        let normalized = body.email.lowercased()
+        // Accept either an email or a username (display name). The client's search
+        // sends the selected user's email, but this also supports typing either.
+        let identifier = body.email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let loweredEmail = identifier.lowercased()
 
-        if normalized == user.email {
-            throw Abort(.badRequest, reason: "You cannot add yourself as a friend")
-        }
-
-        guard let target = try await User.query(on: req.db)
-            .filter(\.$email == normalized)
+        let match = try await User.query(on: req.db)
+            .group(.or) { or in
+                or.filter(\.$email == loweredEmail)
+                or.filter(\.$displayName == identifier)
+            }
             .first()
-        else {
-            throw Abort(.notFound, reason: "No user with that email")
+        guard let target = match else {
+            throw Abort(.notFound, reason: "No user with that name or email")
         }
         let targetID = try target.requireID()
+
+        if targetID == userID {
+            throw Abort(.badRequest, reason: "You cannot add yourself as a friend")
+        }
 
         let existing = try await Friendship.query(on: req.db)
             .group(.or) { group in

@@ -177,10 +177,17 @@ enum WatchPartySource: String, Codable {
 }
 
 enum WatchPartyStatus: String, Codable {
-    case pending
-    case active
+    case lobby      // invites sent; waiting for everyone to mark ready
+    case active     // everyone ready — swiping
     case matched
     case ended
+}
+
+enum WatchPartyParticipantStatus: String, Codable {
+    case invited
+    case ready
+    case declined
+    case left
 }
 
 struct WatchPartyDeckEntry: Codable, Identifiable, Hashable {
@@ -197,28 +204,66 @@ struct WatchPartyDeckEntry: Codable, Identifiable, Hashable {
     }
 }
 
+struct WatchPartyParticipantDTO: Codable, Identifiable, Hashable {
+    let user: UserDTO
+    let status: String
+    let isHost: Bool
+    let isReady: Bool
+    let wantsContinue: Bool
+
+    var id: UUID { user.id }
+    var statusEnum: WatchPartyParticipantStatus {
+        WatchPartyParticipantStatus(rawValue: status) ?? .invited
+    }
+    var displayLabel: String {
+        if let name = user.displayName, !name.isEmpty { return name }
+        return user.email
+    }
+}
+
 struct WatchPartyDTO: Codable, Identifiable, Hashable {
     let id: UUID
-    let initiator: UserDTO
-    let recipient: UserDTO
+    let host: UserDTO
+    let participants: [WatchPartyParticipantDTO]
     let source: String
     let genre: String?
     let status: String
     let deck: [WatchPartyDeckEntry]
     let matchedImdbID: String?
-    let initiatorWantsContinue: Bool
-    let recipientWantsContinue: Bool
+    /// The current user's own participant status.
+    let myStatus: String
+    /// Whether the current user hosts this party.
+    let isHost: Bool
+    /// Whether the current user opted to keep swiping after a match.
+    let iWantContinue: Bool
     let myVotedImdbIDs: [String]
     let createdAt: Date?
 
     var statusEnum: WatchPartyStatus { WatchPartyStatus(rawValue: status) ?? .ended }
     var sourceEnum: WatchPartySource { WatchPartySource(rawValue: source) ?? .shuffle }
+    var myStatusEnum: WatchPartyParticipantStatus {
+        WatchPartyParticipantStatus(rawValue: myStatus) ?? .invited
+    }
 
-    func isInitiator(_ userID: UUID) -> Bool { initiator.id == userID }
-    func isRecipient(_ userID: UUID) -> Bool { recipient.id == userID }
+    /// Participants still in the party (not declined / left).
+    var inPlayParticipants: [WatchPartyParticipantDTO] {
+        participants.filter { $0.statusEnum != .declined && $0.statusEnum != .left }
+    }
+    var readyParticipants: [WatchPartyParticipantDTO] {
+        participants.filter { $0.isReady }
+    }
+    var allReady: Bool {
+        let inPlay = inPlayParticipants
+        return !inPlay.isEmpty && inPlay.allSatisfy { $0.isReady }
+    }
 
-    func other(than userID: UUID) -> UserDTO {
-        isInitiator(userID) ? recipient : initiator
+    func others(excluding userID: UUID) -> [WatchPartyParticipantDTO] {
+        participants.filter { $0.user.id != userID }
+    }
+
+    var hostLabel: String {
+        if let name = host.displayName, !name.isEmpty { return name }
+        return host.email
     }
 }
 
@@ -262,10 +307,14 @@ struct ReportCommentRequest: Codable {
     let reason: String
 }
 
-struct StartWatchPartyRequest: Codable {
-    let recipientID: UUID
+struct CreateWatchPartyRequest: Codable {
+    let inviteeIDs: [UUID]
     let source: String
     let genre: String?
+}
+
+struct InviteMoreRequest: Codable {
+    let inviteeIDs: [UUID]
 }
 
 struct WatchPartyVoteRequest: Codable {

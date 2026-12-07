@@ -1,20 +1,152 @@
 import SwiftUI
 
-// MARK: - Setup
+// MARK: - Tab root
 
-struct WatchPartySetupView: View {
-    let friend: FriendDTO
-    let onStarted: (WatchPartyDTO) -> Void
+/// The dedicated Watch Party tab: start a new party with up to 8 people, and see
+/// the parties you're currently in. Premium-gated at the `HomeView` tab level.
+struct WatchPartyTabView: View {
+    @Environment(NotificationsStore.self) private var notifications
+    @Environment(AuthStore.self) private var auth
+
+    @State private var showingBuilder = false
+    @State private var activeParty: WatchPartyDTO?
+
+    var body: some View {
+        ZStack {
+            Theme.backgroundGradient.ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    startCard
+
+                    if !notifications.watchParties.isEmpty, let uid = auth.user?.id {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Your Parties")
+                                .font(.sectionTitle)
+                                .foregroundStyle(.white)
+                            ForEach(notifications.watchParties) { party in
+                                Button { activeParty = party } label: {
+                                    WatchPartyInviteRow(party: party, currentUserID: uid)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    } else {
+                        emptyState
+                    }
+                }
+                .padding()
+            }
+            .refreshable { await notifications.refreshWatchParties() }
+        }
+        .navigationTitle("")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbarBackground(Theme.background, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                HStack(spacing: 8) {
+                    Image(systemName: "popcorn.fill").foregroundStyle(Theme.accent)
+                    Text("Watch Party").font(.sectionTitle).foregroundStyle(.white)
+                }
+            }
+        }
+        .sheet(isPresented: $showingBuilder) {
+            WatchPartyBuilderView { party in activeParty = party }
+                .environment(notifications)
+                .environment(auth)
+        }
+        .navigationDestination(item: $activeParty) { party in
+            if let uid = auth.user?.id {
+                WatchPartyRootView(party: party, currentUserID: uid)
+            }
+        }
+        .task { await notifications.refreshWatchParties() }
+    }
+
+    private var startCard: some View {
+        Button { showingBuilder = true } label: {
+            VStack(spacing: 10) {
+                Image(systemName: "sparkles.tv.fill")
+                    .font(.system(size: 40))
+                    .foregroundStyle(.black)
+                Text("Start a Watch Party")
+                    .font(.title3.bold())
+                    .foregroundStyle(.black)
+                Text("Pick a movie together — up to 8 people swipe until you all agree.")
+                    .font(.footnote)
+                    .foregroundStyle(.black.opacity(0.7))
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 26)
+            .padding(.horizontal, 18)
+            .background(
+                LinearGradient(colors: [Theme.gold, Theme.goldSoft],
+                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                in: RoundedRectangle(cornerRadius: 18)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "film.stack")
+                .font(.system(size: 52))
+                .foregroundStyle(.white.opacity(0.3))
+            Text("No active parties")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.7))
+            Text("Start one above, or accept an invite from a friend.")
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.5))
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 50)
+    }
+}
+
+// MARK: - Router (lobby vs swipe)
+
+/// Decides whether to show the readiness lobby or the swipe deck for a party.
+struct WatchPartyRootView: View {
+    let party: WatchPartyDTO
+    let currentUserID: UUID
+
+    var body: some View {
+        if party.statusEnum == .lobby {
+            WatchPartyLobbyView(party: party, currentUserID: currentUserID)
+        } else {
+            WatchPartySwipeView(party: party, currentUserID: currentUserID)
+        }
+    }
+}
+
+// MARK: - Builder
+
+struct WatchPartyBuilderView: View {
+    /// Optional pre-selected friend (e.g. launched from a friend's profile).
+    var presetFriend: UserDTO?
+    let onCreated: (WatchPartyDTO) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(AuthStore.self) private var auth
+
     @State private var source: WatchPartySource = .shuffle
     @State private var selectedGenre: String?
     @State private var categories: [String] = []
+    @State private var selected: [UUID: UserDTO] = [:]
     @State private var isStarting = false
     @State private var errorMessage: String?
 
     private let service = WatchPartyService()
     private let movies = MovieService()
+
+    private var currentUserID: UUID? { auth.user?.id }
 
     var body: some View {
         NavigationStack {
@@ -22,22 +154,30 @@ struct WatchPartySetupView: View {
                 Theme.backgroundGradient.ignoresSafeArea()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
-                        header
                         sourcePicker
-                        if source == .genre {
-                            genrePicker
+                        if source == .genre { genrePicker }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("Invite (\(selected.count)/7)")
+                                    .font(.headline).foregroundStyle(.white.opacity(0.85))
+                                Spacer()
+                            }
+                            FriendMultiPicker(
+                                selected: $selected,
+                                excludedIDs: Set([currentUserID].compactMap { $0 }),
+                                maxSelectable: 7
+                            )
                         }
+
                         if let errorMessage {
-                            Text(errorMessage)
-                                .font(.footnote)
-                                .foregroundStyle(.red)
+                            Text(errorMessage).font(.footnote).foregroundStyle(.red)
                         }
-                        Button {
-                            Task { await start() }
-                        } label: {
+
+                        Button { Task { await start() } } label: {
                             HStack {
                                 if isStarting { ProgressView().tint(.black) }
-                                Text("Start Watch Party").font(.headline)
+                                Text("Create Watch Party").font(.headline)
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
@@ -50,7 +190,7 @@ struct WatchPartySetupView: View {
                     .padding()
                 }
             }
-            .navigationTitle("Watch Party")
+            .navigationTitle("New Watch Party")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -64,23 +204,16 @@ struct WatchPartySetupView: View {
                 }
             }
             .task { await loadCategories() }
+            .onAppear {
+                if let presetFriend, selected.isEmpty {
+                    selected[presetFriend.id] = presetFriend
+                }
+            }
         }
     }
 
     private var canStart: Bool {
-        source != .genre || (selectedGenre?.isEmpty == false)
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Watching with").font(.caption).foregroundStyle(.white.opacity(0.6)).tracking(1)
-            Text(friend.displayLabel)
-                .font(.title2.bold())
-                .foregroundStyle(.white)
-            Text("Swipe right on movies you'd watch. The first one you both swipe right on wins.")
-                .font(.footnote)
-                .foregroundStyle(.white.opacity(0.6))
-        }
+        !selected.isEmpty && (source != .genre || (selectedGenre?.isEmpty == false))
     }
 
     private var sourcePicker: some View {
@@ -96,9 +229,7 @@ struct WatchPartySetupView: View {
     }
 
     private func sourceChip(_ label: String, value: WatchPartySource, icon: String) -> some View {
-        Button {
-            source = value
-        } label: {
+        Button { source = value } label: {
             VStack(spacing: 6) {
                 Image(systemName: icon).font(.title3)
                 Text(label).font(.caption.weight(.semibold)).multilineTextAlignment(.center)
@@ -147,15 +278,463 @@ struct WatchPartySetupView: View {
         errorMessage = nil
         defer { isStarting = false }
         do {
-            let party = try await service.start(
-                recipientID: friend.user.id,
+            let party = try await service.create(
+                inviteeIDs: Array(selected.keys),
                 source: source,
                 genre: source == .genre ? selectedGenre : nil
             )
-            onStarted(party)
+            onCreated(party)
             dismiss()
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - Friend multi-picker (shared by builder + invite sheet)
+
+struct FriendMultiPicker: View {
+    @Binding var selected: [UUID: UserDTO]
+    let excludedIDs: Set<UUID>
+    let maxSelectable: Int
+
+    @Environment(NotificationsStore.self) private var notifications
+    @State private var query = ""
+    @State private var searchResults: [UserDTO] = []
+    @State private var isSearching = false
+    @State private var pendingNonFriend: UserDTO?
+
+    private let service = FriendService()
+
+    private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var friendIDs: Set<UUID> {
+        Set(notifications.acceptedFriends.map { $0.user.id })
+    }
+    private var acceptedFriends: [UserDTO] {
+        notifications.acceptedFriends.map { $0.user }.filter { !excludedIDs.contains($0.id) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            searchField
+
+            if !trimmed.isEmpty {
+                if isSearching {
+                    ProgressView().tint(.white.opacity(0.6)).frame(maxWidth: .infinity)
+                } else if searchResults.isEmpty {
+                    Text("No users found.")
+                        .font(.caption).foregroundStyle(.white.opacity(0.5))
+                } else {
+                    ForEach(searchResults) { user in pickerRow(user, isFriend: friendIDs.contains(user.id)) }
+                }
+            } else if acceptedFriends.isEmpty {
+                Text("You have no friends yet — search by name or email to invite anyone.")
+                    .font(.caption).foregroundStyle(.white.opacity(0.5))
+            } else {
+                ForEach(acceptedFriends) { user in pickerRow(user, isFriend: true) }
+            }
+        }
+        .task(id: trimmed) { await runSearch() }
+        .alert("Not in your friends list", isPresented: Binding(
+            get: { pendingNonFriend != nil },
+            set: { if !$0 { pendingNonFriend = nil } }
+        )) {
+            Button("Invite anyway") {
+                if let user = pendingNonFriend { add(user) }
+                pendingNonFriend = nil
+            }
+            Button("Cancel", role: .cancel) { pendingNonFriend = nil }
+        } message: {
+            if let user = pendingNonFriend {
+                Text("\(label(for: user)) isn't in your friends list. Invite them to this watch party anyway?")
+            }
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.5))
+            TextField("", text: $query,
+                      prompt: Text("Search people by name or email").foregroundColor(.gray))
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                .autocorrectionDisabled()
+                .foregroundStyle(.white)
+            if !query.isEmpty {
+                Button { query = ""; searchResults = [] } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.white.opacity(0.4))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(12)
+        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func pickerRow(_ user: UserDTO, isFriend: Bool) -> some View {
+        let isSelected = selected[user.id] != nil
+        return Button { toggle(user, isFriend: isFriend) } label: {
+            HStack(spacing: 12) {
+                PartyAvatarView(label: label(for: user))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label(for: user))
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                    if !isFriend {
+                        Text("Not a friend")
+                            .font(.caption2).foregroundStyle(.orange.opacity(0.9))
+                    } else if let name = user.displayName, !name.isEmpty, name != user.email {
+                        Text(user.email).font(.caption).foregroundStyle(.white.opacity(0.5))
+                    }
+                }
+                Spacer()
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(isSelected ? Theme.accent : .white.opacity(0.3))
+            }
+            .padding(10)
+            .background(
+                isSelected ? Theme.accent.opacity(0.15) : Theme.surface,
+                in: RoundedRectangle(cornerRadius: 12)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func toggle(_ user: UserDTO, isFriend: Bool) {
+        if selected[user.id] != nil {
+            selected[user.id] = nil
+        } else if selected.count < maxSelectable {
+            if isFriend {
+                add(user)
+            } else {
+                pendingNonFriend = user   // confirm before inviting a non-friend
+            }
+        }
+    }
+
+    private func add(_ user: UserDTO) {
+        guard selected.count < maxSelectable else { return }
+        selected[user.id] = user
+    }
+
+    private func label(for user: UserDTO) -> String {
+        if let name = user.displayName, !name.isEmpty { return name }
+        return user.email
+    }
+
+    private func runSearch() async {
+        guard trimmed.count >= 2 else { searchResults = []; isSearching = false; return }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        guard !Task.isCancelled else { return }
+        isSearching = true
+        defer { isSearching = false }
+        let results = (try? await service.searchUsers(query: trimmed)) ?? []
+        guard !Task.isCancelled else { return }
+        searchResults = results.filter { !excludedIDs.contains($0.id) }
+    }
+}
+
+// MARK: - Invite-more sheet (host, during lobby)
+
+struct WatchPartyInvitePeopleSheet: View {
+    let party: WatchPartyDTO
+    let onUpdated: (WatchPartyDTO) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(NotificationsStore.self) private var notifications
+    @State private var selected: [UUID: UserDTO] = [:]
+    @State private var isSending = false
+    @State private var errorMessage: String?
+
+    private let service = WatchPartyService()
+
+    private var remaining: Int { max(0, 8 - party.inPlayParticipants.count) }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.backgroundGradient.ignoresSafeArea()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Add up to \(remaining) more")
+                            .font(.headline).foregroundStyle(.white.opacity(0.85))
+                        FriendMultiPicker(
+                            selected: $selected,
+                            excludedIDs: Set(party.participants.map { $0.user.id }),
+                            maxSelectable: remaining
+                        )
+                        .environment(notifications)
+                        if let errorMessage {
+                            Text(errorMessage).font(.footnote).foregroundStyle(.red)
+                        }
+                    }
+                    .padding()
+                }
+            }
+            .navigationTitle("Add People")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbarBackground(Theme.background, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }.foregroundStyle(.white.opacity(0.7))
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        Task { await sendInvites() }
+                    } label: {
+                        if isSending { ProgressView().tint(Theme.accent) }
+                        else { Text("Invite").foregroundStyle(Theme.accent) }
+                    }
+                    .disabled(selected.isEmpty || isSending)
+                }
+            }
+        }
+    }
+
+    private func sendInvites() async {
+        isSending = true
+        errorMessage = nil
+        defer { isSending = false }
+        do {
+            let updated = try await service.invite(party.id, inviteeIDs: Array(selected.keys))
+            onUpdated(updated)
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - Lobby
+
+struct WatchPartyLobbyView: View {
+    @State private var party: WatchPartyDTO
+    let currentUserID: UUID
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(NotificationsStore.self) private var notifications
+
+    @State private var isBusy = false
+    @State private var showStartConfirm = false
+    @State private var showingInvite = false
+    @State private var errorMessage: String?
+    @State private var pollTask: Task<Void, Never>?
+
+    private let service = WatchPartyService()
+
+    init(party: WatchPartyDTO, currentUserID: UUID) {
+        _party = State(initialValue: party)
+        self.currentUserID = currentUserID
+    }
+
+    var body: some View {
+        Group {
+            if party.statusEnum == .lobby {
+                lobbyContent
+            } else {
+                WatchPartySwipeView(party: party, currentUserID: currentUserID)
+            }
+        }
+        .onAppear { startPolling() }
+        .onDisappear { pollTask?.cancel() }
+    }
+
+    private var lobbyContent: some View {
+        ZStack {
+            Theme.backgroundGradient.ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    header
+                    participantList
+                    if let errorMessage {
+                        Text(errorMessage).font(.footnote).foregroundStyle(.red)
+                    }
+                    actions
+                }
+                .padding()
+            }
+        }
+        .navigationTitle("Lobby")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbarBackground(Theme.background, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .alert("Not everyone's ready", isPresented: $showStartConfirm) {
+            Button("Start anyway", role: .destructive) { Task { await hostStart() } }
+            Button("Keep waiting", role: .cancel) {}
+        } message: {
+            Text("Only people who are ready will join. You won't be able to add the others back to this party once it starts.")
+        }
+        .sheet(isPresented: $showingInvite) {
+            WatchPartyInvitePeopleSheet(party: party) { updated in party = updated }
+                .environment(notifications)
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(party.allReady ? "Everyone's ready!" : "Getting ready…")
+                .font(.title2.bold()).foregroundStyle(.white)
+            Text(sourceLine)
+                .font(.footnote).foregroundStyle(.white.opacity(0.6))
+        }
+    }
+
+    private var sourceLine: String {
+        switch party.sourceEnum {
+        case .shuffle: return "From everyone's saved lists · \(party.deck.count) movies"
+        case .genre:   return "\(party.genre ?? "Genre") · \(party.deck.count) movies"
+        case .all:     return "All movies · \(party.deck.count) movies"
+        }
+    }
+
+    private var participantList: some View {
+        VStack(spacing: 10) {
+            ForEach(party.inPlayParticipants) { p in
+                HStack(spacing: 12) {
+                    PartyAvatarView(label: p.displayLabel)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(p.displayLabel)
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                            if p.isHost {
+                                Text("HOST")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(Theme.accent, in: Capsule())
+                            }
+                        }
+                        Text(p.isReady ? "Ready" : "Invited")
+                            .font(.caption)
+                            .foregroundStyle(p.isReady ? .green : .white.opacity(0.5))
+                    }
+                    Spacer()
+                    Image(systemName: p.isReady ? "checkmark.circle.fill" : "hourglass")
+                        .foregroundStyle(p.isReady ? .green : .white.opacity(0.4))
+                }
+                .padding(12)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if party.isHost {
+            Button { startTapped() } label: {
+                primaryLabel(party.allReady ? "Start Watch Party" : "Start Now")
+            }
+            .disabled(isBusy)
+
+            if party.inPlayParticipants.count < 8 {
+                Button { showingInvite = true } label: {
+                    secondaryLabel("Add People", icon: "person.badge.plus")
+                }
+            }
+            Text("Starts automatically once everyone's ready.")
+                .font(.caption).foregroundStyle(.white.opacity(0.5))
+                .frame(maxWidth: .infinity, alignment: .center)
+
+            destructiveButton("Cancel Party") { await leave() }
+        } else {
+            if party.myStatusEnum == .ready {
+                primaryLabel("You're ready — waiting on host").opacity(0.5)
+            } else {
+                Button { Task { await markReady() } } label: {
+                    primaryLabel("I'm Ready")
+                }
+                .disabled(isBusy)
+            }
+            destructiveButton("Decline") { await leave() }
+        }
+    }
+
+    private func primaryLabel(_ text: String) -> some View {
+        HStack {
+            if isBusy { ProgressView().tint(.black) }
+            Text(text).font(.headline)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 14)
+        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 12))
+        .foregroundStyle(.black)
+    }
+
+    private func secondaryLabel(_ text: String, icon: String) -> some View {
+        Label(text, systemImage: icon)
+            .font(.subheadline.weight(.semibold))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            .foregroundStyle(.white)
+    }
+
+    private func destructiveButton(_ text: String, action: @escaping () async -> Void) -> some View {
+        Button(role: .destructive) { Task { await action() } } label: {
+            Text(text)
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+        }
+        .foregroundStyle(.red.opacity(0.9))
+        .disabled(isBusy)
+    }
+
+    private func startTapped() {
+        if party.allReady {
+            Task { await hostStart() }
+        } else {
+            showStartConfirm = true
+        }
+    }
+
+    // MARK: Actions
+
+    private func markReady() async {
+        isBusy = true; errorMessage = nil
+        defer { isBusy = false }
+        do { party = try await service.markReady(party.id) }
+        catch { errorMessage = error.localizedDescription }
+    }
+
+    private func hostStart() async {
+        isBusy = true; errorMessage = nil
+        defer { isBusy = false }
+        do { party = try await service.hostStart(party.id) }
+        catch { errorMessage = error.localizedDescription }
+    }
+
+    private func leave() async {
+        isBusy = true; errorMessage = nil
+        defer { isBusy = false }
+        do {
+            try await service.decline(party.id)
+            await notifications.refreshWatchParties()
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func startPolling() {
+        pollTask?.cancel()
+        pollTask = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                if Task.isCancelled { return }
+                guard party.statusEnum == .lobby else { return }   // hand off to swipe view
+                if let refreshed = try? await service.get(party.id) {
+                    await MainActor.run { self.party = refreshed }
+                }
+            }
         }
     }
 }
@@ -226,12 +805,20 @@ struct WatchPartySwipeView: View {
 
     // MARK: Header
 
-    private var opponent: UserDTO { party.other(than: currentUserID) }
+    private var otherNames: String {
+        let names = party.others(excluding: currentUserID)
+            .filter { $0.isReady }
+            .map { $0.displayLabel }
+        if names.isEmpty { return "your party" }
+        if names.count <= 2 { return names.joined(separator: " & ") }
+        return "\(names[0]), \(names[1]) +\(names.count - 2)"
+    }
 
     private var header: some View {
         VStack(spacing: 4) {
-            Text("Watching with \(opponent.displayName ?? opponent.email)")
+            Text("Watching with \(otherNames)")
                 .font(.subheadline).foregroundStyle(.white.opacity(0.6))
+                .lineLimit(1)
             Text("\(currentIndex + 1) / \(party.deck.count)")
                 .font(.caption).foregroundStyle(.white.opacity(0.4))
         }
@@ -241,7 +828,6 @@ struct WatchPartySwipeView: View {
 
     private var cardStack: some View {
         ZStack {
-            // Peek at next card behind
             if currentIndex + 1 < party.deck.count {
                 cardView(party.deck[currentIndex + 1], showBack: false)
                     .scaleEffect(0.94)
@@ -395,7 +981,7 @@ struct WatchPartySwipeView: View {
 
     private func matchedView(_ movie: WatchPartyDeckEntry) -> some View {
         VStack(spacing: 16) {
-            Text("It's a match! 🍿").font(.title.bold()).foregroundStyle(Theme.accent)
+            Text("Everyone's in! 🍿").font(.title.bold()).foregroundStyle(Theme.accent)
             AsyncImage(url: movie.posterURL) { phase in
                 switch phase {
                 case .success(let image):
@@ -436,9 +1022,10 @@ struct WatchPartySwipeView: View {
     }
 
     private var continueButtonLabel: String {
-        let mine = party.isInitiator(currentUserID) ? party.initiatorWantsContinue : party.recipientWantsContinue
-        let theirs = party.isInitiator(currentUserID) ? party.recipientWantsContinue : party.initiatorWantsContinue
-        if mine, !theirs { return "Waiting on \(opponent.displayName ?? "friend")…" }
+        let waiting = party.readyParticipants.filter { !$0.wantsContinue }.count
+        if party.iWantContinue, waiting > 0 {
+            return "Waiting on \(waiting) more…"
+        }
         return "Continue Shuffling"
     }
 
@@ -501,77 +1088,167 @@ struct WatchPartySwipeView: View {
     }
 }
 
-// MARK: - Pending invitations list (used inside FriendsView)
+// MARK: - Invite row (Friends tab + Party tab)
 
 struct WatchPartyInviteRow: View {
     let party: WatchPartyDTO
     let currentUserID: UUID
-    let onOpen: (WatchPartyDTO) -> Void
 
-    @State private var isBusy = false
+    private var icon: String {
+        switch party.statusEnum {
+        case .matched: return "checkmark.seal.fill"
+        case .active:  return "film.stack.fill"
+        default:       return "film.stack"
+        }
+    }
 
-    private let service = WatchPartyService()
+    private var title: String {
+        if party.isHost {
+            let others = party.others(excluding: currentUserID)
+                .filter { $0.statusEnum != .declined && $0.statusEnum != .left }
+            if let first = others.first {
+                let extra = others.count - 1
+                return extra > 0 ? "\(first.displayLabel) +\(extra)" : first.displayLabel
+            }
+            return "Your watch party"
+        }
+        return party.hostLabel
+    }
 
-    private var isIncoming: Bool { party.isRecipient(currentUserID) }
-    private var otherLabel: String {
-        let u = party.other(than: currentUserID)
-        return u.displayName ?? u.email
+    private var subtitle: String {
+        switch party.statusEnum {
+        case .lobby:
+            if party.isHost {
+                let waiting = party.inPlayParticipants.filter { !$0.isReady }.count
+                return waiting == 0 ? "Everyone's ready — tap to start" : "Waiting for \(waiting)…"
+            } else if party.myStatusEnum == .ready {
+                return "You're ready — waiting to start"
+            } else {
+                return "Invited you — tap to join"
+            }
+        case .active:  return "Swiping now"
+        case .matched: return "It's a match!"
+        case .ended:   return "Ended"
+        }
+    }
+
+    private var callToAction: String {
+        if party.statusEnum == .lobby, !party.isHost, party.myStatusEnum != .ready { return "Join" }
+        return "Open"
     }
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "film.stack.fill")
+            Image(systemName: icon)
                 .foregroundStyle(Theme.accent)
                 .font(.title3)
                 .frame(width: 40, height: 40)
                 .background(Theme.accent.opacity(0.15), in: Circle())
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(otherLabel).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                 Text(subtitle).font(.caption).foregroundStyle(.white.opacity(0.6))
             }
 
             Spacer()
 
-            if isBusy {
-                ProgressView().tint(.white.opacity(0.6))
-            } else if party.statusEnum == .pending && isIncoming {
-                Button("Decline") {
-                    Task { isBusy = true; try? await service.decline(party.id); isBusy = false }
-                }
-                .font(.caption)
-                .foregroundStyle(.white.opacity(0.7))
-                Button("Accept") {
-                    Task {
-                        isBusy = true
-                        if let p = try? await service.accept(party.id) { onOpen(p) }
-                        isBusy = false
-                    }
-                }
+            Text(callToAction)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.black)
-                .padding(.horizontal, 10).padding(.vertical, 6)
+                .padding(.horizontal, 12).padding(.vertical, 6)
                 .background(Theme.accent, in: Capsule())
-                .buttonStyle(.plain)
-            } else {
-                Button("Open") { onOpen(party) }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(Theme.accent, in: Capsule())
-                    .buttonStyle(.plain)
-            }
         }
         .padding(12)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
     }
+}
 
-    private var subtitle: String {
-        switch party.statusEnum {
-        case .pending:  return isIncoming ? "Wants to Watch Party" : "Invite sent"
-        case .active:   return "Swiping…"
-        case .matched:  return "Match found!"
-        case .ended:    return "Ended"
+// MARK: - Swipe-to-reveal container
+
+/// A lightweight swipe-left-to-reveal trailing action, for use inside a
+/// ScrollView/VStack where `List`'s `.swipeActions` isn't available.
+struct SwipeActionContainer<Content: View>: View {
+    let actionLabel: String
+    let actionIcon: String
+    let actionColor: Color
+    let perform: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    @State private var offset: CGFloat = 0
+    private let revealWidth: CGFloat = 92
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            Button {
+                withAnimation(.spring(duration: 0.25)) { offset = 0 }
+                perform()
+            } label: {
+                VStack(spacing: 4) {
+                    Image(systemName: actionIcon).font(.title3)
+                    Text(actionLabel).font(.caption2.weight(.semibold))
+                }
+                .foregroundStyle(.white)
+                .frame(width: revealWidth)
+                .frame(maxHeight: .infinity)
+                .background(actionColor)
+            }
+            .buttonStyle(.plain)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+
+            content()
+                .offset(x: offset)
+                .gesture(
+                    DragGesture(minimumDistance: 12)
+                        .onChanged { value in
+                            if value.translation.width < 0 {
+                                offset = max(-revealWidth, value.translation.width)
+                            } else if offset < 0 {
+                                offset = min(0, -revealWidth + value.translation.width)
+                            }
+                        }
+                        .onEnded { value in
+                            withAnimation(.spring(duration: 0.25)) {
+                                offset = (value.translation.width < -revealWidth / 2) ? -revealWidth : 0
+                            }
+                        }
+                )
         }
+    }
+}
+
+// MARK: - Setup (from a friend's profile)
+
+/// Launched from a friend's profile — a builder pre-seeded with that one friend.
+struct WatchPartySetupView: View {
+    let friend: FriendDTO
+    let onStarted: (WatchPartyDTO) -> Void
+
+    var body: some View {
+        WatchPartyBuilderView(presetFriend: friend.user, onCreated: onStarted)
+    }
+}
+
+// MARK: - Shared avatar
+
+struct PartyAvatarView: View {
+    let label: String
+
+    private var initials: String {
+        let words = label.split(separator: " ")
+        if let first = words.first, let firstChar = first.first {
+            if words.count > 1, let secondChar = words[1].first {
+                return String([firstChar, secondChar]).uppercased()
+            }
+            return String(firstChar).uppercased()
+        }
+        return "?"
+    }
+
+    var body: some View {
+        Circle()
+            .fill(LinearGradient(colors: [Theme.gold, Theme.goldSoft],
+                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+            .frame(width: 40, height: 40)
+            .overlay(Text(initials).font(.subheadline.weight(.black)).foregroundStyle(.black))
     }
 }

@@ -1,0 +1,15 @@
+# Node (accidentally added — never commit dependencies)
+node_modules/
+npm-debug.log*
+
+# macOS
+.DS_Store
+
+# Xcode user state / build artifacts
+xcuserdata/
+*.xcuserstate
+build/
+DerivedData/
+
+# Swift Package Manager (server)
+.build/

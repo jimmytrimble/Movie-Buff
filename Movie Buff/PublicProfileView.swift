@@ -93,7 +93,7 @@ struct PublicProfileView: View {
         }
         .navigationDestination(item: $activeParty) { party in
             if let uid = auth.user?.id {
-                WatchPartySwipeView(party: party, currentUserID: uid)
+                WatchPartyRootView(party: party, currentUserID: uid)
             }
         }
         .sheet(isPresented: $showPaywall) {

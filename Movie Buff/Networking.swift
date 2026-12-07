@@ -417,12 +417,12 @@ struct WatchPartyService {
         try await client.request(path: "/watch-parties", authorized: true)
     }
 
-    func start(recipientID: UUID, source: WatchPartySource, genre: String?) async throws -> WatchPartyDTO {
+    func create(inviteeIDs: [UUID], source: WatchPartySource, genre: String?) async throws -> WatchPartyDTO {
         try await client.request(
             path: "/watch-parties",
             method: "POST",
-            body: StartWatchPartyRequest(
-                recipientID: recipientID,
+            body: CreateWatchPartyRequest(
+                inviteeIDs: inviteeIDs,
                 source: source.rawValue,
                 genre: genre
             ),
@@ -434,10 +434,27 @@ struct WatchPartyService {
         try await client.request(path: "/watch-parties/\(partyID.uuidString)", authorized: true)
     }
 
-    func accept(_ partyID: UUID) async throws -> WatchPartyDTO {
+    func markReady(_ partyID: UUID) async throws -> WatchPartyDTO {
         try await client.request(
-            path: "/watch-parties/\(partyID.uuidString)/accept",
+            path: "/watch-parties/\(partyID.uuidString)/ready",
             method: "POST",
+            authorized: true
+        )
+    }
+
+    func hostStart(_ partyID: UUID) async throws -> WatchPartyDTO {
+        try await client.request(
+            path: "/watch-parties/\(partyID.uuidString)/start",
+            method: "POST",
+            authorized: true
+        )
+    }
+
+    func invite(_ partyID: UUID, inviteeIDs: [UUID]) async throws -> WatchPartyDTO {
+        try await client.request(
+            path: "/watch-parties/\(partyID.uuidString)/invite",
+            method: "POST",
+            body: InviteMoreRequest(inviteeIDs: inviteeIDs),
             authorized: true
         )
     }
