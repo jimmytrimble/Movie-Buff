@@ -1,19 +1,23 @@
 import SwiftUI
 
-/// The "Movie Buff" logo in a flowing script (Zapfino), white, for the auth screen.
-/// Zapfino ships with iOS; if unavailable the system font is used as a fallback.
-struct MovieBuffScriptLogo: View {
-    var fontSize: CGFloat = 40
+/// The "Movie Buff" wordmark styled like a cinema "Now Showing" marquee title —
+/// a heavy serif in white with a soft, warm gold glow.
+struct MovieBuffTitle: View {
+    var fontSize: CGFloat = 46
 
     var body: some View {
         Text("Movie Buff")
-            .font(.custom("Zapfino", size: fontSize))
+            .font(.system(size: fontSize, weight: .black, design: .serif))
             .foregroundStyle(.white)
+            .tracking(0.5)
             .lineLimit(1)
-            .minimumScaleFactor(0.2)
-            .allowsTightening(true)
-            .shadow(color: .black.opacity(0.6), radius: 10, y: 4)
-            .padding(.vertical, 12)
+            .minimumScaleFactor(0.5)
+            // Layered gold shadows create a soft marquee bloom; the dark shadow
+            // keeps it legible over the hero image.
+            .shadow(color: Theme.gold.opacity(0.6), radius: 10)
+            .shadow(color: Theme.gold.opacity(0.35), radius: 22)
+            .shadow(color: .black.opacity(0.55), radius: 4, y: 3)
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity)
     }
 }
@@ -56,7 +60,7 @@ struct AuthView: View {
             ScrollView {
                 VStack(spacing: 22) {
                     hero
-                        .padding(.top, 44)
+                        .padding(.top, 104)
                     fields
                     if let error = auth.errorMessage {
                         Text(error)
@@ -114,7 +118,7 @@ struct AuthView: View {
 
     private var hero: some View {
         VStack(spacing: 10) {
-            MovieBuffScriptLogo(fontSize: 44)
+            MovieBuffTitle(fontSize: 46)
             VStack(spacing: 6) {
                 Text(isRegistering ? "JOIN THE SHOW" : "WELCOME BACK")
                     .font(.marqueeLabel)

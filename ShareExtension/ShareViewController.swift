@@ -62,6 +62,10 @@ final class ShareModel {
     // MARK: Lifecycle
 
     func start() async {
+        // Wake the server now (it may be cold on Render's free tier) so it's ready
+        // by the time on-device extraction finishes and we call resolve.
+        ShareAPI.warmUp()
+
         // On-device model has to be ready before anything else.
         if let unavailable = TitleExtractor.availability() {
             phase = .unavailable(unavailable.message)
@@ -119,8 +123,8 @@ final class ShareModel {
         do {
             try await ShareAPI(token: token).saveMovies(chosen)
             phase = .done(count: chosen.count)
-            // Let the success state land before dismissing.
-            try? await Task.sleep(for: .seconds(1.2))
+            // Let the success animation play before dismissing.
+            try? await Task.sleep(for: .seconds(1.8))
             finish()
         } catch let error as ShareAPIError {
             handle(error)
@@ -328,11 +332,7 @@ struct ShareRootView: View {
         case .saving:
             StatusView(systemImage: "square.and.arrow.down", title: "Saving…", spinner: true)
         case .done(let count):
-            StatusView(
-                systemImage: "checkmark.circle.fill",
-                title: "Saved \(count) \(count == 1 ? "movie" : "movies")",
-                tint: .green
-            )
+            SavedSuccessView(count: count)
         case .empty:
             StatusView(
                 systemImage: "film",
@@ -395,6 +395,62 @@ struct ShareRootView: View {
 }
 
 // MARK: - Subviews
+
+/// Brand gold for the extension (the app's Theme isn't available in this target).
+private let shareGold = Color(red: 0.94, green: 0.72, blue: 0.10)
+private let shareGoldSoft = Color(red: 0.78, green: 0.58, blue: 0.08)
+
+/// Playful confirmation after movies are saved — a gold bookmark that springs in
+/// with a pulsing ring and a checkmark, so the save feels rewarding.
+private struct SavedSuccessView: View {
+    let count: Int
+    @State private var pop = false
+    @State private var ring = false
+    @State private var check = false
+
+    var body: some View {
+        VStack(spacing: 20) {
+            ZStack {
+                Circle()
+                    .stroke(shareGold.opacity(0.5), lineWidth: 3)
+                    .frame(width: 128, height: 128)
+                    .scaleEffect(ring ? 1.35 : 0.7)
+                    .opacity(ring ? 0 : 1)
+                Circle()
+                    .fill(LinearGradient(colors: [shareGold, shareGoldSoft],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 96, height: 96)
+                    .shadow(color: shareGold.opacity(0.5), radius: 16, y: 4)
+                Image(systemName: "bookmark.fill")
+                    .font(.system(size: 42, weight: .bold))
+                    .foregroundStyle(.black)
+                    .scaleEffect(pop ? 1 : 0.3)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 18, weight: .black))
+                    .foregroundStyle(.black)
+                    .offset(x: 26, y: -26)
+                    .scaleEffect(check ? 1 : 0.01)
+                    .opacity(check ? 1 : 0)
+            }
+            .scaleEffect(pop ? 1 : 0.6)
+
+            VStack(spacing: 4) {
+                Text("Added to your list").font(.headline)
+                Text("\(count) \(count == 1 ? "movie" : "movies") saved")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .opacity(pop ? 1 : 0)
+        }
+        .padding(40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.5)) { pop = true }
+            withAnimation(.easeOut(duration: 1.0).delay(0.15)) { ring = true }
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.5).delay(0.35)) { check = true }
+        }
+    }
+}
 
 private struct StatusView: View {
     let systemImage: String

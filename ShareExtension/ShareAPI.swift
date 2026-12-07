@@ -88,6 +88,25 @@ struct TitleGuess: Sendable {
 struct ShareAPI {
     let token: String
 
+    /// Dedicated session with generous timeouts. Render's free tier can cold-start
+    /// (~30–60s); the extension should wait for the dyno to wake rather than appear
+    /// to hang or fail.
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 90
+        config.waitsForConnectivity = true
+        return URLSession(configuration: config)
+    }()
+
+    /// Fire-and-forget ping so the server dyno starts waking up while on-device
+    /// title extraction runs. Ignores all errors.
+    static func warmUp() {
+        var request = URLRequest(url: ShareConfig.apiBaseURL.appendingPathComponent("/health"))
+        request.timeoutInterval = 30
+        Task { _ = try? await session.data(for: request) }
+    }
+
     func resolveTitles(_ titles: [TitleGuess]) async throws -> ExtractResponse {
         let payload: [String: Any] = [
             "titles": titles.map { guess -> [String: Any] in
@@ -118,12 +137,24 @@ struct ShareAPI {
     private func post<T: Decodable>(path: String, body: [String: Any]) async throws -> T {
         var request = URLRequest(url: ShareConfig.apiBaseURL.appendingPathComponent(path))
         request.httpMethod = "POST"
+        request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        // One retry on transient network errors — covers the race where the first
+        // request lands while the server is still cold-starting.
+        do {
+            return try await send(request)
+        } catch let error as URLError where Self.isTransient(error) {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            return try await send(request)
+        }
+    }
+
+    private func send<T: Decodable>(_ request: URLRequest) async throws -> T {
+        let (data, response) = try await Self.session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw ShareAPIError.server("Invalid response from server.")
         }
@@ -139,5 +170,10 @@ struct ShareAPI {
                 .flatMap { $0["reason"] as? String }
             throw ShareAPIError.server(message ?? "Something went wrong (\(http.statusCode)).")
         }
+    }
+
+    private static func isTransient(_ error: URLError) -> Bool {
+        [.timedOut, .networkConnectionLost, .cannotConnectToHost, .notConnectedToInternet, .cannotFindHost]
+            .contains(error.code)
     }
 }

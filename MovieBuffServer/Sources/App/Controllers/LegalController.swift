@@ -2,10 +2,11 @@ import Vapor
 
 /// Serves the Privacy Policy and Terms of Use as public HTML pages, so the app
 /// and App Store Connect can link to them (required for subscriptions + UGC).
-/// Update `contactEmail` and the company/jurisdiction placeholders before launch.
+/// NOT DONE: the Privacy/Terms copy is generic — it names no legal entity or
+/// governing-law jurisdiction. Have it reviewed and fill those in before launch.
 struct LegalController: RouteCollection {
     static let appName = "Movie Buff"
-    static let contactEmail = "jamiel@swiftlybuilt.net"   // TODO: replace with your real support email
+    static let contactEmail = "jamiel@swiftlybuilt.net"
     static let lastUpdated = "December 1, 2026"
 
     func boot(routes: any RoutesBuilder) throws {
