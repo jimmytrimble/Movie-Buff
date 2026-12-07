@@ -74,7 +74,13 @@ struct AuthController: RouteCollection {
         // premium. Limit is configurable via FOUNDER_LIMIT (default 50). Counted
         // just before insert — a small race near the cutoff is acceptable ("~50").
         let founderLimit = Int(Environment.get("FOUNDER_LIMIT") ?? "50") ?? 50
-        let existingUserCount = try await User.query(on: req.db).count()
+        // The 50 founder slots are reserved for real App Store downloads. Exclude
+        // seed/admin/test accounts from the headcount: anything with a `tier_override`
+        // set (e.g. the "amr" comp) and any ".test" email (the seeded fake friends).
+        let existingUserCount = try await User.query(on: req.db)
+            .filter(\.$tierOverride == nil)
+            .filter(\.$email !~ ".test")
+            .count()
         if existingUserCount < founderLimit {
             user.subscriptionProvider = "founder"
             user.subscriptionProductID = "founder"

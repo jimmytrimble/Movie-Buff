@@ -12,7 +12,16 @@ enum APIError: LocalizedError {
         case .invalidURL: return "Invalid URL."
         case .invalidResponse: return "Invalid response from server."
         case .decoding(let e): return "Failed to decode response: \(e.localizedDescription)"
-        case .server(_, let message): return message ?? "Server error."
+        case .server(let status, let message):
+            if let message, !message.isEmpty { return message }
+            switch status {
+            case 502, 503, 504:
+                return "The server is temporarily unavailable — it may be waking up. Please try again in a moment."
+            case 500:
+                return "Something went wrong on our end. Please try again."
+            default:
+                return "Server error (\(status))."
+            }
         case .network(let e): return e.localizedDescription
         }
     }
@@ -156,7 +165,12 @@ actor APIClient {
         }
         let raw = String(data: data, encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return (raw?.isEmpty == false) ? raw : nil
+        // Don't surface an HTML error page (e.g. a hosting 502/503/504 page) as the
+        // message — let the caller fall back to a friendly status-based string.
+        if let raw, !raw.isEmpty, !raw.hasPrefix("<") {
+            return raw
+        }
+        return nil
     }
 }
 

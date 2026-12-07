@@ -3,6 +3,22 @@ import Fluent
 import APNSCore
 import VaporAPNS
 
+/// Set to `true` in `configureAPNS` once an APNs container is actually registered.
+/// Accessing `req.apns.client` with no container configured TRAPS (crashes the
+/// process), so every send must gate on this — guarding on `APNS_BUNDLE_ID` alone
+/// is not enough, since that env var can be set while the container failed to load.
+struct APNSConfiguredKey: StorageKey {
+    typealias Value = Bool
+}
+
+extension Application {
+    var apnsConfigured: Bool { storage[APNSConfiguredKey.self] ?? false }
+}
+
+extension Request {
+    var apnsConfigured: Bool { application.apnsConfigured }
+}
+
 /// Best-effort push notification helper. All calls log-and-swallow failures so a broken
 /// APNs configuration or an invalid device token never breaks the calling business logic.
 enum PushService {
@@ -89,7 +105,8 @@ enum PushService {
         payload: P,
         on req: Request
     ) async {
-        guard let bundleID = Environment.get("APNS_BUNDLE_ID"), !bundleID.isEmpty else { return }
+        guard req.apnsConfigured,
+              let bundleID = Environment.get("APNS_BUNDLE_ID"), !bundleID.isEmpty else { return }
         let tokens: [DeviceToken]
         do {
             tokens = try await DeviceToken.query(on: req.db)
@@ -129,8 +146,9 @@ enum PushService {
         shareID: UUID?,
         on req: Request
     ) async {
-        guard let bundleID = Environment.get("APNS_BUNDLE_ID"), !bundleID.isEmpty else {
-            req.logger.info("APNS_BUNDLE_ID not set — skipping push.")
+        guard req.apnsConfigured,
+              let bundleID = Environment.get("APNS_BUNDLE_ID"), !bundleID.isEmpty else {
+            req.logger.info("APNs not configured — skipping push.")
             return
         }
 

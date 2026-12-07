@@ -115,6 +115,7 @@ private func configureAPNS(_ app: Application) throws {
             requestEncoder: JSONEncoder(),
             as: .default
         )
+        app.storage[APNSConfiguredKey.self] = true
         app.logger.info("APNs configured (\(isProduction ? "production" : "development")).")
     } catch {
         app.logger.warning("Failed to configure APNs — push notifications disabled. \(error)")

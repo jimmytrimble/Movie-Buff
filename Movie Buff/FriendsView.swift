@@ -19,6 +19,25 @@ final class NotificationsStore {
     }
     var acceptedFriends: [FriendDTO] { friends.filter { $0.status == .accepted } }
 
+    // MARK: Notification buckets (drive tab badges + the unified inbox)
+
+    /// Pending friend requests others have sent you.
+    var incomingRequests: [FriendDTO] {
+        friends.filter { $0.status == .pending && $0.direction == .incoming }
+    }
+    var incomingRequestCount: Int { incomingRequests.count }
+
+    /// Watch party invites awaiting your response (you're invited, not yet ready).
+    var watchPartyInvites: [WatchPartyDTO] {
+        watchParties.filter { $0.statusEnum == .lobby && $0.myStatusEnum == .invited }
+    }
+    var watchPartyInviteCount: Int { watchPartyInvites.count }
+
+    /// Total count shown on the bell: friend requests + party invites + unread shares.
+    var totalNotificationCount: Int {
+        incomingRequestCount + watchPartyInviteCount + unreadCount
+    }
+
     private let service = FriendService()
 
     /// Lightweight: fetches friends list + unread badge count + open watch parties.
@@ -244,8 +263,8 @@ struct FriendsView: View {
                         Image(systemName: "bell.fill")
                             .font(.title3)
                             .foregroundStyle(Theme.accent)
-                        if notifications.unreadCount > 0 {
-                            Text("\(notifications.unreadCount)")
+                        if notifications.totalNotificationCount > 0 {
+                            Text("\(notifications.totalNotificationCount)")
                                 .font(.caption2.weight(.bold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 5)
@@ -258,8 +277,9 @@ struct FriendsView: View {
             }
         }
         .sheet(isPresented: $showingInbox) {
-            SharesInboxView()
+            NotificationsInboxView()
                 .environment(notifications)
+                .environment(auth)
         }
         .sheet(isPresented: $showingMessages) {
             MessagesView()
@@ -827,52 +847,50 @@ struct FriendMoviesView: View {
     }
 }
 
-struct SharesInboxView: View {
+/// Unified notifications panel (the top-right bell): friend requests, watch party
+/// invites, and shared movies — each as its own section with inline actions.
+struct NotificationsInboxView: View {
     @Environment(NotificationsStore.self) private var notifications
+    @Environment(AuthStore.self) private var auth
     @Environment(\.dismiss) private var dismiss
     @State private var navImdbID: String?
+    @State private var activeParty: WatchPartyDTO?
+    @State private var errorMessage: String?
+
+    private let friendService = FriendService()
+
+    private var isEmpty: Bool {
+        notifications.incomingRequests.isEmpty
+            && notifications.watchParties.isEmpty
+            && notifications.shares.isEmpty
+    }
 
     var body: some View {
         NavigationStack {
             ZStack {
                 Theme.backgroundGradient.ignoresSafeArea()
 
-                if notifications.shares.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "tray")
-                            .font(.system(size: 60))
-                            .foregroundStyle(.white.opacity(0.3))
-                        Text("No shares yet")
-                            .foregroundStyle(.white.opacity(0.6))
-                        Text("When a friend shares a movie with you, it will show up here.")
-                            .font(.footnote)
-                            .foregroundStyle(.white.opacity(0.4))
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 40)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 100)
+                if isEmpty {
+                    emptyState
                 } else {
                     ScrollView {
-                        LazyVStack(spacing: 10) {
-                            ForEach(notifications.shares) { share in
-                                Button {
-                                    Task {
-                                        await notifications.markRead(share.id)
-                                        navImdbID = share.imdbID
-                                    }
-                                } label: {
-                                    ShareRow(share: share)
-                                }
-                                .buttonStyle(.plain)
+                        VStack(alignment: .leading, spacing: 22) {
+                            if let errorMessage {
+                                Text(errorMessage).font(.footnote).foregroundStyle(.red)
                             }
+                            if !notifications.incomingRequests.isEmpty { requestsSection }
+                            if !notifications.watchParties.isEmpty { partiesSection }
+                            if !notifications.shares.isEmpty { sharesSection }
                         }
                         .padding()
                     }
-                    .refreshable { await notifications.refreshShares() }
+                    .refreshable {
+                        await notifications.refresh()
+                        await notifications.refreshShares()
+                    }
                 }
             }
-            .navigationTitle("Shared with You")
+            .navigationTitle("Notifications")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -888,7 +906,103 @@ struct SharesInboxView: View {
             .navigationDestination(item: $navImdbID) { imdbID in
                 MovieDetailView(imdbID: imdbID)
             }
-            .task { await notifications.refreshShares() }
+            .navigationDestination(item: $activeParty) { party in
+                if let uid = auth.user?.id {
+                    WatchPartyRootView(party: party, currentUserID: uid)
+                }
+            }
+            .task {
+                await notifications.refresh()
+                await notifications.refreshShares()
+            }
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "bell.slash")
+                .font(.system(size: 60))
+                .foregroundStyle(.white.opacity(0.3))
+            Text("You're all caught up")
+                .foregroundStyle(.white.opacity(0.6))
+            Text("Friend requests, watch party invites, and movies shared with you will show up here.")
+                .font(.footnote)
+                .foregroundStyle(.white.opacity(0.4))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 40)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 100)
+    }
+
+    @ViewBuilder
+    private func sectionHeader(_ title: String, count: Int) -> some View {
+        HStack {
+            Text(title).font(.sectionTitle).foregroundStyle(.white)
+            Text("\(count)")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.6))
+                .padding(.horizontal, 8).padding(.vertical, 2)
+                .background(.white.opacity(0.08), in: Capsule())
+            Spacer()
+        }
+    }
+
+    private var requestsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHeader("Friend Requests", count: notifications.incomingRequests.count)
+            ForEach(notifications.incomingRequests) { friend in
+                IncomingRequestRow(
+                    friend: friend,
+                    onAccept: { await respond(friend, accept: true) },
+                    onDecline: { await respond(friend, accept: false) }
+                )
+            }
+        }
+    }
+
+    private var partiesSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHeader("Watch Parties", count: notifications.watchParties.count)
+            if let uid = auth.user?.id {
+                ForEach(notifications.watchParties) { party in
+                    Button { activeParty = party } label: {
+                        WatchPartyInviteRow(party: party, currentUserID: uid)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var sharesSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHeader("Shared Movies", count: notifications.shares.count)
+            ForEach(notifications.shares) { share in
+                Button {
+                    Task {
+                        await notifications.markRead(share.id)
+                        navImdbID = share.imdbID
+                    }
+                } label: {
+                    ShareRow(share: share)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func respond(_ friend: FriendDTO, accept: Bool) async {
+        errorMessage = nil
+        do {
+            if accept {
+                _ = try await friendService.accept(friendshipID: friend.friendshipID)
+            } else {
+                try await friendService.removeOrDecline(friendshipID: friend.friendshipID)
+            }
+            await notifications.refreshFriends()
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 }

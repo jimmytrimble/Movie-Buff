@@ -74,11 +74,12 @@ struct HomeView: View {
                 .tabItem { Label("Party", systemImage: "popcorn.fill") }
                 .toolbarBackground(Theme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
+                .badge(notifications.watchPartyInviteCount)
             NavigationStack { FriendsView() }
                 .tabItem { Label("Friends", systemImage: "person.2.fill") }
                 .toolbarBackground(Theme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
-                .badge(notifications.unreadCount)
+                .badge(notifications.incomingRequestCount)
         }
         .tint(Theme.accent)
         .environment(notifications)
