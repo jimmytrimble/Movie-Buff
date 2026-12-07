@@ -54,6 +54,17 @@ actor APIClient {
         self.authToken = token
     }
 
+    /// Fire-and-forget ping to wake the server's dyno (Render free tier cold-starts
+    /// in ~30–60s). Called at launch so the backend is warming up while the user
+    /// reads the first screen, rather than the first real request eating the stall.
+    nonisolated func warmUp() {
+        Task.detached {
+            var request = URLRequest(url: Config.apiBaseURL.appendingPathComponent("/health"))
+            request.timeoutInterval = 30
+            _ = try? await URLSession.shared.data(for: request)
+        }
+    }
+
     func request<T: Decodable>(
         path: String,
         method: String = "GET",

@@ -9,6 +9,9 @@ struct PaywallView: View {
     /// Reason line shown at the top — lets callers customize (e.g. "Sign in to save movies").
     var reason: String = "Unlock the full Movie Buff experience."
 
+    /// Annual is pre-selected — better value for the user and higher LTV for us.
+    @State private var selectedPlan: PremiumProduct = .annual
+
     var body: some View {
         NavigationStack {
             ZStack {
@@ -25,7 +28,7 @@ struct PaywallView: View {
 
                         features
 
-                        priceSection
+                        planPicker
 
                         if let error = subscriptions.errorMessage {
                             Text(error)
@@ -88,9 +91,10 @@ struct PaywallView: View {
 
     private var features: some View {
         VStack(alignment: .leading, spacing: 14) {
+            featureRow(icon: "popcorn.fill", title: "Watch Parties", subtitle: "Swipe with up to 8 friends until you all agree on a movie.")
             featureRow(icon: "play.house.fill", title: "Reels", subtitle: "Discover new trailers, one swipe at a time.")
+            featureRow(icon: "person.2.fill", title: "Friends & sharing", subtitle: "Trade recs and message your movie crew.")
             featureRow(icon: "bookmark.fill", title: "Saved list", subtitle: "Keep every movie you want to watch in sync.")
-            featureRow(icon: "person.2.fill", title: "Friends & sharing", subtitle: "Trade recs and run watch parties.")
             featureRow(icon: "bubble.left.and.bubble.right.fill", title: "Comments", subtitle: "Join the conversation on every movie.")
         }
         .padding(20)
@@ -116,26 +120,96 @@ struct PaywallView: View {
     }
 
     @ViewBuilder
-    private var priceSection: some View {
-        if let product = subscriptions.product(for: .monthly) {
-            VStack(spacing: 4) {
-                Text(product.displayPrice + " / month")
-                    .font(.title.weight(.black))
-                    .foregroundStyle(.white)
-                Text("Auto-renews monthly. Cancel anytime in Settings.")
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.6))
-            }
+    private var planPicker: some View {
+        if subscriptions.products.isEmpty {
+            ProgressView().tint(.white.opacity(0.6)).padding(.vertical, 20)
         } else {
-            ProgressView().tint(.white.opacity(0.6))
+            VStack(spacing: 10) {
+                ForEach([PremiumProduct.annual, .monthly], id: \.self) { plan in
+                    planCard(plan)
+                }
+            }
+            .padding(.horizontal, 24)
         }
+    }
+
+    private func planCard(_ plan: PremiumProduct) -> some View {
+        let product = subscriptions.product(for: plan)
+        let isSelected = selectedPlan == plan
+        return Button {
+            selectedPlan = plan
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(isSelected ? Theme.gold : .white.opacity(0.3))
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text(plan.planName).font(.headline).foregroundStyle(.white)
+                        if plan == .annual, let pct = savingsPercent {
+                            Text("SAVE \(pct)%")
+                                .font(.caption2.weight(.heavy))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Theme.gold, in: Capsule())
+                        }
+                    }
+                    if let product {
+                        Text("\(product.displayPrice) / \(plan.periodLabel)")
+                            .font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                        if let trial = trialText(plan) {
+                            Text(trial).font(.caption.weight(.semibold)).foregroundStyle(Theme.gold)
+                        }
+                    } else {
+                        Text("—").foregroundStyle(.white.opacity(0.4))
+                    }
+                }
+                Spacer()
+            }
+            .padding(14)
+            .background(isSelected ? Theme.accent.opacity(0.15) : Theme.surface,
+                        in: RoundedRectangle(cornerRadius: 14))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(isSelected ? Theme.gold : .white.opacity(0.08), lineWidth: isSelected ? 2 : 1)
+            )
+        }
+        .buttonStyle(PressableButtonStyle())
+    }
+
+    /// Annual savings vs. paying monthly for a year.
+    private var savingsPercent: Int? {
+        guard let monthly = subscriptions.product(for: .monthly)?.price,
+              let annual = subscriptions.product(for: .annual)?.price else { return nil }
+        let yearAtMonthly = monthly * 12
+        guard yearAtMonthly > 0 else { return nil }
+        let saved = (yearAtMonthly - annual) / yearAtMonthly
+        let pct = Int((NSDecimalNumber(decimal: saved).doubleValue * 100).rounded())
+        return pct > 0 ? pct : nil
+    }
+
+    private func trialText(_ plan: PremiumProduct) -> String? {
+        guard let offer = subscriptions.product(for: plan)?.subscription?.introductoryOffer,
+              offer.paymentMode == .freeTrial else { return nil }
+        let period = offer.period
+        let unit: String
+        switch period.unit {
+        case .day: unit = "day"
+        case .week: unit = "week"
+        case .month: unit = "month"
+        case .year: unit = "year"
+        @unknown default: unit = "day"
+        }
+        let n = period.value
+        return "\(n)-\(unit)\(n == 1 ? "" : "s") free trial"
     }
 
     private var purchaseButton: some View {
         Button {
             Task {
-                let ok = await subscriptions.purchase(.monthly)
+                let ok = await subscriptions.purchase(selectedPlan)
                 if ok {
+                    Haptics.success()
                     await auth.refreshUser()
                     dismiss()
                 }
@@ -143,7 +217,7 @@ struct PaywallView: View {
         } label: {
             HStack {
                 if subscriptions.isPurchasing { ProgressView().tint(.black) }
-                Text("Start Premium")
+                Text(trialText(selectedPlan) != nil ? "Start Free Trial" : "Start Premium")
                     .font(.headline)
             }
             .frame(maxWidth: .infinity)
@@ -155,7 +229,8 @@ struct PaywallView: View {
             )
             .foregroundStyle(.black)
         }
-        .disabled(subscriptions.isPurchasing || subscriptions.product(for: .monthly) == nil)
+        .buttonStyle(PressableButtonStyle())
+        .disabled(subscriptions.isPurchasing || subscriptions.product(for: selectedPlan) == nil)
     }
 
     private var restoreButton: some View {
@@ -183,7 +258,7 @@ struct PaywallView: View {
     }
 
     private var legalFooter: some View {
-        Text("Payment is charged to your Apple ID at confirmation of purchase. Subscriptions auto-renew unless auto-renew is turned off at least 24 hours before the end of the current period. Manage or cancel in Settings ▸ Apple ID ▸ Subscriptions.")
+        Text("Any free trial converts to a paid subscription unless cancelled at least 24 hours before it ends. Payment is charged to your Apple ID at confirmation of purchase. Subscriptions auto-renew unless auto-renew is turned off at least 24 hours before the end of the current period. Manage or cancel in Settings ▸ Apple ID ▸ Subscriptions.")
             .font(.caption2)
             .foregroundStyle(.white.opacity(0.5))
             .multilineTextAlignment(.center)

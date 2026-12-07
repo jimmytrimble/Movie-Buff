@@ -24,7 +24,7 @@ struct ReelsView: View {
                 if isLoading {
                     ProgressView().tint(.white)
                 } else if let errorMessage {
-                    errorState(errorMessage)
+                    RetryErrorView(message: errorMessage) { Task { await loadFirstPage() } }
                 } else {
                     emptyState
                 }
@@ -88,21 +88,6 @@ struct ReelsView: View {
         }
     }
 
-    private func errorState(_ message: String) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.title)
-                .foregroundStyle(.yellow)
-            Text(message)
-                .foregroundStyle(.white.opacity(0.8))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
-            Button("Retry") {
-                Task { await loadFirstPage() }
-            }
-            .foregroundStyle(Theme.accent)
-        }
-    }
 
     private func loadFirstPage() async {
         isLoading = true
@@ -157,6 +142,8 @@ private struct TrailerCard: View {
     @State private var isWatched = false
     @State private var isMarkingWatched = false
     @State private var isPaused = false
+    @State private var showHeartBurst = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let movieService = MovieService()
     private let reelsService = ReelsService()
@@ -197,6 +184,16 @@ private struct TrailerCard: View {
             }
 
             if showOverlay { overlay }
+
+            // Double-tap "like" burst (Instagram-style).
+            if showHeartBurst {
+                Image(systemName: "heart.fill")
+                    .font(.system(size: 120))
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.35), radius: 14)
+                    .transition(.scale(scale: 0.4).combined(with: .opacity))
+                    .allowsHitTesting(false)
+            }
         }
         .clipped()
         // Card-wide tap handling. Gestures live on the whole card so the info
@@ -205,9 +202,7 @@ private struct TrailerCard: View {
         // Single tap → play/pause, double tap → show/hide the info overlay.
         .contentShape(Rectangle())
         .onTapGesture(count: 2) {
-            withAnimation(.easeInOut(duration: 0.2)) {
-                showOverlay.toggle()
-            }
+            likeFromDoubleTap()
         }
         .onTapGesture {
             guard reel.youtubeID != nil, !playbackFailed else { return }
@@ -431,6 +426,24 @@ private struct TrailerCard: View {
             }
         } catch {
             // silent — the button will just stay in its previous state
+        }
+    }
+
+    /// Double-tapping the trailer "likes" it (thumbs-up) with a heart burst.
+    /// If it's already liked, we keep the like and just replay the flourish.
+    private func likeFromDoubleTap() {
+        if rating != .up {
+            Task { await setRating(.up) }
+        } else {
+            #if os(iOS)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            #endif
+        }
+        guard !reduceMotion else { return }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.5)) { showHeartBurst = true }
+        Task {
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            withAnimation(.easeOut(duration: 0.25)) { showHeartBurst = false }
         }
     }
 

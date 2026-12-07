@@ -226,6 +226,8 @@ struct BrowseView: View {
 
     @State private var isSearching = false
     @State private var searchError: String?
+    /// Recent search terms, newest first, persisted across launches (newline-separated).
+    @AppStorage("recentMovieSearches") private var recentSearchesRaw = ""
 
     private let service = MovieService()
     private let peopleService = PeopleService()
@@ -234,6 +236,16 @@ struct BrowseView: View {
 
     private var trimmedQuery: String {
         searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    private var recentSearches: [String] {
+        recentSearchesRaw.split(separator: "\n").map(String.init)
+    }
+    private func rememberSearch(_ raw: String) {
+        let term = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard term.count >= 2 else { return }
+        var list = recentSearches.filter { $0.caseInsensitiveCompare(term) != .orderedSame }
+        list.insert(term, at: 0)
+        recentSearchesRaw = list.prefix(8).joined(separator: "\n")
     }
     private var isSearchingMode: Bool { !trimmedQuery.isEmpty }
     /// The personalized feed shows on the default Browse view (no search, no category filter).
@@ -289,6 +301,16 @@ struct BrowseView: View {
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .searchable(text: $searchQuery, prompt: "Search movies or people")
+        .searchSuggestions {
+            if trimmedQuery.isEmpty, !recentSearches.isEmpty {
+                Section("Recent") {
+                    ForEach(recentSearches, id: \.self) { term in
+                        Label(term, systemImage: "clock.arrow.circlepath")
+                            .searchCompletion(term)
+                    }
+                }
+            }
+        }
         .task { await browseFeed.loadCategoriesIfNeeded() }
         .task(id: SearchTaskKey(query: trimmedQuery, scope: searchScope)) { await runSearch() }
         .task(id: selectedCategory) { await browseFeed.loadIfNeeded(category: selectedCategory) }
@@ -441,9 +463,9 @@ struct BrowseView: View {
     private var feedContent: some View {
         if browseFeed.sections.isEmpty {
             if browseFeed.isLoadingFeed {
-                loadingState
+                feedLoadingSkeleton
             } else if let errorMessage {
-                errorState(errorMessage)
+                RetryErrorView(message: errorMessage) { Task { await browseFeed.reloadFeed() } }
             } else {
                 emptyResults(message: "Nothing to show yet. Save a few movies to personalize your feed.")
             }
@@ -459,14 +481,19 @@ struct BrowseView: View {
     @ViewBuilder
     private var moviesContent: some View {
         if let errorMessage {
-            errorState(errorMessage)
+            RetryErrorView(message: errorMessage) {
+                Task {
+                    if isSearchingMode { await runSearch() }
+                    else { await browseFeed.reload(category: selectedCategory) }
+                }
+            }
         } else if displayedMovies.isEmpty {
             if isSearchingMode && !isSearching {
                 emptyResults(message: "No movies found for \u{201C}\(trimmedQuery)\u{201D}")
             } else if !isSearchingMode && !isLoadingBrowse {
                 emptyResults(message: "No movies to show in this category.")
             } else {
-                loadingState
+                PosterGridSkeleton()
             }
         } else {
             LazyVGrid(columns: columns, spacing: 18) {
@@ -475,6 +502,7 @@ struct BrowseView: View {
                         MoviePosterCard(movie: movie)
                     }
                     .buttonStyle(.plain)
+                    .posterAppear()
                     .task {
                         if !isSearchingMode,
                            browseFeed.hasMore(for: selectedCategory),
@@ -492,7 +520,7 @@ struct BrowseView: View {
     @ViewBuilder
     private var peopleContent: some View {
         if let errorMessage {
-            errorState(errorMessage)
+            RetryErrorView(message: errorMessage) { Task { await runSearch() } }
         } else if peopleResults.isEmpty {
             if isSearching {
                 loadingState
@@ -523,6 +551,14 @@ struct BrowseView: View {
         .padding(.top, 60)
     }
 
+    private var feedLoadingSkeleton: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            ForEach(0..<3, id: \.self) { _ in
+                PosterCarouselSkeleton()
+            }
+        }
+    }
+
     private func emptyResults(message: String) -> some View {
         VStack(spacing: 12) {
             Image(systemName: "list.and.film")
@@ -535,20 +571,6 @@ struct BrowseView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 60)
-    }
-
-    private func errorState(_ message: String) -> some View {
-        VStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.yellow)
-                .font(.title2)
-            Text(message)
-                .foregroundStyle(.white.opacity(0.8))
-                .multilineTextAlignment(.center)
-                .font(.footnote)
-        }
-        .frame(maxWidth: .infinity)
-        .padding()
     }
 
     private func runSearch() async {
@@ -572,10 +594,12 @@ struct BrowseView: View {
                 let response = try await service.search(query: query)
                 guard !Task.isCancelled else { return }
                 searchResults = response.movies
+                if !response.movies.isEmpty { rememberSearch(query) }
             case .people:
                 let people = try await peopleService.search(query: query)
                 guard !Task.isCancelled else { return }
                 peopleResults = people
+                if !people.isEmpty { rememberSearch(query) }
             }
         } catch is CancellationError {
             return
@@ -644,6 +668,7 @@ private struct FeedCarousel: View {
                             FeedCard(item: item)
                         }
                         .buttonStyle(.plain)
+                        .posterAppear()
                     }
                 }
                 .padding(.horizontal)
@@ -689,12 +714,24 @@ struct SavedView: View {
         case watched = "Watched"
     }
 
+    private enum SavedSort: String, CaseIterable {
+        case recent = "Recently Added"
+        case titleAZ = "Title A–Z"
+        case yearNewest = "Year ↓"
+        case yearOldest = "Year ↑"
+    }
+
+    /// Below this count the list is easy to eyeball, so the sort/filter bar stays hidden.
+    private static let sortBarThreshold = 6
+
     @Environment(AuthStore.self) private var auth
     @State private var selectedTab: SavedTab = .saved
     @State private var movies: [SavedMovie] = []
     @State private var watched: [SavedMovie] = []
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var sort: SavedSort = .recent
+    @State private var hideWatched = false
 
     private let service = MovieService()
     private let columns = [GridItem(.flexible(), spacing: 14),
@@ -705,6 +742,25 @@ struct SavedView: View {
 
     private var currentMovies: [SavedMovie] {
         selectedTab == .saved ? movies : watched
+    }
+
+    private func yearValue(_ movie: SavedMovie) -> Int {
+        Int((movie.year ?? "").prefix(4)) ?? 0
+    }
+
+    /// `currentMovies` with the active filter + sort applied (what the grid renders).
+    private var displayedMovies: [SavedMovie] {
+        var list = currentMovies
+        if selectedTab == .saved, hideWatched {
+            list = list.filter { !watchedIDs.contains($0.imdbID) }
+        }
+        switch sort {
+        case .recent:     break   // server order is newest-first
+        case .titleAZ:    list.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        case .yearNewest: list.sort { yearValue($0) > yearValue($1) }
+        case .yearOldest: list.sort { yearValue($0) < yearValue($1) }
+        }
+        return list
     }
 
     var body: some View {
@@ -729,17 +785,28 @@ struct SavedView: View {
                     .padding(.horizontal)
                     .padding(.top, 12)
 
+                    if currentMovies.count > Self.sortBarThreshold {
+                        sortBar
+                    }
+
                     if isLoading && currentMovies.isEmpty {
-                        ProgressView().padding(.top, 100).tint(Theme.accent)
+                        PosterGridSkeleton()
                     } else if currentMovies.isEmpty {
                         emptyState
+                    } else if displayedMovies.isEmpty {
+                        EmptyStateView(
+                            icon: "eye.slash",
+                            title: "Nothing to show",
+                            message: "Every saved movie is already watched. Turn off the filter to see them all."
+                        )
                     } else {
                         LazyVGrid(columns: columns, spacing: 18) {
-                            ForEach(currentMovies) { saved in
+                            ForEach(displayedMovies) { saved in
                                 NavigationLink(value: saved.summary) {
                                     MoviePosterCard(movie: saved.summary)
                                 }
                                 .buttonStyle(.plain)
+                                .posterAppear()
                                 .contextMenu { contextMenu(for: saved) }
                             }
                         }
@@ -780,6 +847,37 @@ struct SavedView: View {
         .task {
             if auth.isPremium { await load() }
         }
+    }
+
+    private var sortBar: some View {
+        HStack {
+            Menu {
+                Picker("Sort", selection: $sort) {
+                    ForEach(SavedSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+            } label: {
+                Label(sort.rawValue, systemImage: "arrow.up.arrow.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(.white.opacity(0.08), in: Capsule())
+            }
+            Spacer()
+            if selectedTab == .saved {
+                Button {
+                    withAnimation(.snappy) { hideWatched.toggle() }
+                } label: {
+                    Label(hideWatched ? "Unwatched" : "All", systemImage: hideWatched ? "eye.slash.fill" : "eye")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(hideWatched ? .black : .white.opacity(0.7))
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(hideWatched ? Theme.accent : .white.opacity(0.08), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal)
+        .padding(.top, 10)
     }
 
     @ViewBuilder

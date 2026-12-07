@@ -95,23 +95,13 @@ struct MessagesView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "bubble.left.and.bubble.right")
-                .font(.system(size: 56)).foregroundStyle(.white.opacity(0.3))
-            Text("No messages yet").font(.sectionTitle).foregroundStyle(.white)
-            Text("Start a conversation with a friend.")
-                .font(.footnote).foregroundStyle(.white.opacity(0.5))
-            Button { showingNew = true } label: {
-                Label("New message", systemImage: "square.and.pencil")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(Theme.accent, in: Capsule())
-                    .foregroundStyle(.black)
-            }
-            .buttonStyle(.plain)
-            .padding(.top, 4)
-        }
-        .frame(maxWidth: .infinity).padding(.top, 100)
+        EmptyStateView(
+            icon: "bubble.left.and.bubble.right",
+            title: "No messages yet",
+            message: "Start a conversation with a friend.",
+            actionTitle: "New message",
+            action: { showingNew = true }
+        )
     }
 }
 
@@ -163,12 +153,11 @@ private struct NewMessageSheet: View {
             ZStack {
                 Theme.backgroundGradient.ignoresSafeArea()
                 if accepted.isEmpty {
-                    VStack(spacing: 10) {
-                        Image(systemName: "person.2.slash").font(.system(size: 44)).foregroundStyle(.white.opacity(0.3))
-                        Text("Add friends to start messaging.")
-                            .font(.footnote).foregroundStyle(.white.opacity(0.6))
-                    }
-                    .frame(maxWidth: .infinity).padding(.top, 100)
+                    EmptyStateView(
+                        icon: "person.2.slash",
+                        title: "No friends yet",
+                        message: "Add friends from the Friends tab to start messaging."
+                    )
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 10) {
@@ -338,7 +327,10 @@ struct ChatView: View {
         defer { isSending = false }
         do {
             let message = try await service.send(userID: otherUser.id, body: trimmed, movie: movie)
-            messages.append(message)
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
+                messages.append(message)
+            }
+            Haptics.light()
         } catch {
             errorMessage = error.localizedDescription
             if let trimmed, movie == nil { draft = trimmed }  // restore on failure

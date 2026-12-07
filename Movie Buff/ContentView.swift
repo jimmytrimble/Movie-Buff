@@ -38,6 +38,7 @@ struct ContentView: View {
                 .environment(subscriptions)
         }
         .task {
+            APIClient.shared.warmUp()   // wake the server dyno while the first screen loads
             await auth.restore()
             // Kick off StoreKit listeners. Any renewal/refund/family-sharing event
             // will POST the fresh transaction to our server and refresh the User.

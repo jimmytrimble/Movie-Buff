@@ -6,10 +6,20 @@ import SwiftUI
 /// (e.g. a one-time lifetime unlock) without touching call sites.
 enum PremiumProduct: String, CaseIterable {
     case monthly = "com.moviebuff.subscription.monthly"
+    case annual = "com.moviebuff.subscription.annual"
 
-    var displayName: String {
+    var planName: String {
         switch self {
-        case .monthly: return "Movie Buff Premium"
+        case .monthly: return "Monthly"
+        case .annual: return "Annual"
+        }
+    }
+
+    /// The per-period noun used in "X / month" style price lines.
+    var periodLabel: String {
+        switch self {
+        case .monthly: return "month"
+        case .annual: return "year"
         }
     }
 }

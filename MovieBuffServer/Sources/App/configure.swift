@@ -86,15 +86,29 @@ private func configureDatabase(_ app: Application) throws {
 private func configureAPNS(_ app: Application) throws {
     guard
         let keyID = Environment.get("APNS_KEY_ID"),
-        let teamID = Environment.get("APNS_TEAM_ID"),
-        let keyPath = Environment.get("APNS_KEY_PATH")
+        let teamID = Environment.get("APNS_TEAM_ID")
     else {
-        app.logger.info("APNs not configured (missing APNS_KEY_ID / APNS_TEAM_ID / APNS_KEY_PATH) — push notifications disabled.")
+        app.logger.info("APNs not configured (missing APNS_KEY_ID / APNS_TEAM_ID) — push notifications disabled.")
+        return
+    }
+
+    // The .p8 key can be provided two ways. Prefer APNS_KEY_P8 (the full
+    // -----BEGIN PRIVATE KEY----- block pasted directly into an env var) since it
+    // avoids any filesystem/permission issues in the container. Fall back to
+    // APNS_KEY_PATH (e.g. a Render Secret File mounted at /etc/secrets/AuthKey.p8).
+    let pem: String
+    if let inline = Environment.get("APNS_KEY_P8"), !inline.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        // Env vars often arrive with literal "\n" rather than real newlines.
+        pem = inline.contains("\\n") ? inline.replacingOccurrences(of: "\\n", with: "\n") : inline
+    } else if let keyPath = Environment.get("APNS_KEY_PATH"),
+              let fileContents = try? String(contentsOfFile: keyPath, encoding: .utf8) {
+        pem = fileContents
+    } else {
+        app.logger.warning("APNs not configured: set APNS_KEY_P8 (inline key) or APNS_KEY_PATH (readable .p8 file) — push notifications disabled.")
         return
     }
 
     do {
-        let pem = try String(contentsOfFile: keyPath, encoding: .utf8)
         let privateKey = try P256.Signing.PrivateKey(pemRepresentation: pem)
 
         let isProduction = Environment.get("APNS_ENVIRONMENT")?.lowercased() == "production"

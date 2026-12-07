@@ -41,7 +41,7 @@ struct MovieDetailView: View {
                 } else if isLoading {
                     ProgressView().padding(.top, 100).tint(Theme.accent)
                 } else if let error = errorMessage {
-                    Text(error).foregroundStyle(.red).padding()
+                    RetryErrorView(message: error) { Task { await load() } }
                 }
             }
         }
@@ -161,6 +161,7 @@ struct MovieDetailView: View {
                         ProgressView().tint(.white)
                     } else {
                         Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
+                            .symbolEffect(.bounce, value: isSaved)
                     }
                     Text(isSaved ? "Saved" : "Add to Saved List")
                 }
@@ -187,6 +188,7 @@ struct MovieDetailView: View {
                         ProgressView().tint(.white)
                     } else {
                         Image(systemName: isWatched ? "eye.fill" : "eye")
+                            .symbolEffect(.bounce, value: isWatched)
                     }
                     Text(isWatched ? "Watched" : "Mark as Watched")
                 }
@@ -401,6 +403,7 @@ struct MovieDetailView: View {
                 )
                 try await service.save(request)
                 isSaved = true
+                Haptics.success()
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -424,6 +427,7 @@ struct MovieDetailView: View {
                 )
                 try await service.markWatched(request)
                 isWatched = true
+                Haptics.success()
             }
         } catch {
             errorMessage = error.localizedDescription

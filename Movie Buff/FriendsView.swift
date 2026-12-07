@@ -246,10 +246,12 @@ struct FriendsView: View {
                                 Text("\(messagesUnread)")
                                     .font(.caption2.weight(.bold))
                                     .foregroundStyle(.white)
+                                    .contentTransition(.numericText())
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 2)
                                     .background(Color.red, in: Capsule())
                                     .offset(x: 8, y: -6)
+                                    .transition(.scale.combined(with: .opacity))
                             }
                         }
                     }
@@ -267,15 +269,19 @@ struct FriendsView: View {
                             Text("\(notifications.totalNotificationCount)")
                                 .font(.caption2.weight(.bold))
                                 .foregroundStyle(.white)
+                                .contentTransition(.numericText())
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 2)
                                 .background(Color.red, in: Capsule())
                                 .offset(x: 8, y: -6)
+                                .transition(.scale.combined(with: .opacity))
                         }
                     }
                 }
             }
         }
+        .animation(.snappy, value: notifications.totalNotificationCount)
+        .animation(.snappy, value: messagesUnread)
         .sheet(isPresented: $showingInbox) {
             NotificationsInboxView()
                 .environment(notifications)
@@ -506,6 +512,7 @@ struct FriendsView: View {
         infoMessage = nil
         do {
             _ = try await service.sendRequest(email: user.email)
+            Haptics.success()
             infoMessage = "Request sent to \(user.displayName ?? user.email)."
             searchResults.removeAll { $0.id == user.id }
             await notifications.refreshFriends()
@@ -518,6 +525,7 @@ struct FriendsView: View {
         errorMessage = nil
         do {
             _ = try await service.accept(friendshipID: friend.friendshipID)
+            Haptics.success()
             await notifications.refreshFriends()
         } catch {
             errorMessage = error.localizedDescription
@@ -774,19 +782,13 @@ struct FriendMoviesView: View {
 
             ScrollView {
                 if isLoading && movies.isEmpty {
-                    ProgressView().padding(.top, 100).tint(Theme.accent)
+                    PosterGridSkeleton()
                 } else if movies.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "bookmark.slash")
-                            .font(.system(size: 56))
-                            .foregroundStyle(.white.opacity(0.3))
-                        Text("\(friend.displayLabel) hasn't saved any movies yet.")
-                            .foregroundStyle(.white.opacity(0.6))
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 100)
+                    EmptyStateView(
+                        icon: "bookmark.slash",
+                        title: "Nothing saved yet",
+                        message: "\(friend.displayLabel) hasn't saved any movies yet."
+                    )
                 } else {
                     LazyVGrid(columns: columns, spacing: 18) {
                         ForEach(movies) { saved in
@@ -794,6 +796,7 @@ struct FriendMoviesView: View {
                                 MoviePosterCard(movie: saved.summary)
                             }
                             .buttonStyle(.plain)
+                            .posterAppear()
                         }
                     }
                     .padding()
@@ -997,6 +1000,7 @@ struct NotificationsInboxView: View {
         do {
             if accept {
                 _ = try await friendService.accept(friendshipID: friend.friendshipID)
+                Haptics.success()
             } else {
                 try await friendService.removeOrDecline(friendshipID: friend.friendshipID)
             }
@@ -1099,19 +1103,11 @@ struct ShareMovieSheet: View {
                             .padding(.horizontal)
 
                         if acceptedFriends.isEmpty {
-                            VStack(spacing: 8) {
-                                Image(systemName: "person.2.slash")
-                                    .font(.system(size: 40))
-                                    .foregroundStyle(.white.opacity(0.3))
-                                Text("You don't have any friends yet.")
-                                    .foregroundStyle(.white.opacity(0.6))
-                                Text("Add a friend from the Friends tab to share movies.")
-                                    .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.4))
-                                    .multilineTextAlignment(.center)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 40)
+                            EmptyStateView(
+                                icon: "person.2.slash",
+                                title: "No friends yet",
+                                message: "Add a friend from the Friends tab to share movies."
+                            )
                         } else {
                             VStack(spacing: 8) {
                                 ForEach(acceptedFriends) { friend in
@@ -1215,6 +1211,7 @@ struct ShareMovieSheet: View {
                 message: message.trimmingCharacters(in: .whitespaces).isEmpty ? nil : message
             )
             _ = try await service.shareMovie(userID: selectedFriend.user.id, request: request)
+            Haptics.success()
             successMessage = "Sent to \(selectedFriend.displayLabel)!"
             try? await Task.sleep(nanoseconds: 900_000_000)
             dismiss()

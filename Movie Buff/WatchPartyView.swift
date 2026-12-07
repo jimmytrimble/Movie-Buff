@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 // MARK: - Tab root
 
@@ -752,6 +755,9 @@ struct WatchPartySwipeView: View {
     @State private var isVoting: Bool = false
     @State private var errorMessage: String?
     @State private var pollTask: Task<Void, Never>?
+    @State private var matchAppeared = false
+    @State private var matchPulse = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let service = WatchPartyService()
 
@@ -992,7 +998,10 @@ struct WatchPartySwipeView: View {
             }
             .frame(maxWidth: 220)
             .clipShape(RoundedRectangle(cornerRadius: 14))
-            .shadow(radius: 12)
+            .shadow(color: Theme.gold.opacity(matchPulse ? 0.75 : 0.25),
+                    radius: matchPulse ? 30 : 12)
+            .scaleEffect(matchAppeared ? 1 : 0.7)
+            .opacity(matchAppeared ? 1 : 0)
 
             Text(movie.title).font(.title3.bold()).foregroundStyle(.white).multilineTextAlignment(.center)
 
@@ -1019,6 +1028,12 @@ struct WatchPartySwipeView: View {
             }
         }
         .padding(.horizontal)
+        .onAppear {
+            guard !reduceMotion else { matchAppeared = true; return }
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.6)) { matchAppeared = true }
+            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { matchPulse = true }
+        }
+        .onDisappear { matchAppeared = false; matchPulse = false }
     }
 
     private var continueButtonLabel: String {
@@ -1048,6 +1063,9 @@ struct WatchPartySwipeView: View {
         guard currentIndex < party.deck.count else { return }
         isVoting = true
         let movie = party.deck[currentIndex]
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
         withAnimation(.easeOut(duration: 0.25)) {
             dragOffset.width = right ? 800 : -800
         }
@@ -1056,6 +1074,11 @@ struct WatchPartySwipeView: View {
             do {
                 let result = try await service.vote(party.id, imdbID: movie.imdbID, vote: right)
                 party = result.party
+                #if os(iOS)
+                if result.matchTriggered {
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                }
+                #endif
             } catch {
                 errorMessage = error.localizedDescription
             }

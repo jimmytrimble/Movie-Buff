@@ -214,19 +214,13 @@ struct CommentsView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            Spacer()
-            Image(systemName: filter == .friends ? "person.2.slash" : "bubble.left.and.bubble.right")
-                .font(.system(size: 44))
-                .foregroundStyle(.white.opacity(0.35))
-            Text(filter == .friends
-                 ? "No friends have commented yet"
-                 : "Be the first to comment")
-                .foregroundStyle(.white.opacity(0.6))
-                .font(.footnote)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity)
+        EmptyStateView(
+            icon: filter == .friends ? "person.2.slash" : "bubble.left.and.bubble.right",
+            title: filter == .friends ? "No friends' comments yet" : "No comments yet",
+            message: filter == .friends
+                ? "When a friend comments on this movie, it'll show up here."
+                : "Be the first to share what you thought."
+        )
     }
 
     // MARK: - Reply context + input
@@ -382,8 +376,11 @@ struct CommentsView: View {
                     )
                 }
             } else {
-                comments.insert(posted, at: 0)
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
+                    comments.insert(posted, at: 0)
+                }
             }
+            Haptics.light()
             draft = ""
             replyingTo = nil
             draftIsSpoiler = false

@@ -25,10 +25,14 @@
           "familyShareable" : false,
           "groupNumber" : 1,
           "internalID" : "movie-buff-monthly",
-          "introductoryOffer" : null,
+          "introductoryOffer" : {
+            "internalID" : "movie-buff-monthly-trial",
+            "paymentMode" : "free",
+            "subscriptionPeriod" : "P1W"
+          },
           "localizations" : [
             {
-              "description" : "Unlock Reels, Comments, Friends, Sharing, and Saved list.",
+              "description" : "Unlock Watch Parties, Reels, Comments, Friends, Sharing, and Saved list.",
               "displayName" : "Movie Buff Premium",
               "locale" : "en_US"
             }
@@ -36,6 +40,32 @@
           "productID" : "com.moviebuff.subscription.monthly",
           "recurringSubscriptionPeriod" : "P1M",
           "referenceName" : "Monthly Premium",
+          "subscriptionGroupID" : "movie-buff-premium-group",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : []
+        },
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "29.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "movie-buff-annual",
+          "introductoryOffer" : {
+            "internalID" : "movie-buff-annual-trial",
+            "paymentMode" : "free",
+            "subscriptionPeriod" : "P1W"
+          },
+          "localizations" : [
+            {
+              "description" : "Unlock Watch Parties, Reels, Comments, Friends, Sharing, and Saved list — best value.",
+              "displayName" : "Movie Buff Premium (Annual)",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.moviebuff.subscription.annual",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Annual Premium",
           "subscriptionGroupID" : "movie-buff-premium-group",
           "type" : "RecurringSubscription",
           "winbackOffers" : []

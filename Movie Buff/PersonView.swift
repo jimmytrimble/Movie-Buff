@@ -120,6 +120,7 @@ struct PersonView: View {
                                         }
                                     }
                                     .buttonStyle(.plain)
+                                    .posterAppear()
                                 }
                             }
                             .padding(.horizontal)
