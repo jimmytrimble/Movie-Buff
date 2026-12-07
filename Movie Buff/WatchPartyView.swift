@@ -173,19 +173,6 @@ struct WatchPartyBuilderView: View {
                         if let errorMessage {
                             Text(errorMessage).font(.footnote).foregroundStyle(.red)
                         }
-
-                        Button { Task { await start() } } label: {
-                            HStack {
-                                if isStarting { ProgressView().tint(.black) }
-                                Text("Create Watch Party").font(.headline)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 12))
-                            .foregroundStyle(.black)
-                            .opacity(canStart ? 1 : 0.5)
-                        }
-                        .disabled(!canStart || isStarting)
                     }
                     .padding()
                 }
@@ -201,6 +188,19 @@ struct WatchPartyBuilderView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                         .foregroundStyle(.white.opacity(0.7))
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        Task { await start() }
+                    } label: {
+                        if isStarting {
+                            ProgressView().tint(Theme.accent)
+                        } else {
+                            Text("Create").fontWeight(.semibold)
+                                .foregroundStyle(canStart ? Theme.accent : .white.opacity(0.35))
+                        }
+                    }
+                    .disabled(!canStart || isStarting)
                 }
             }
             .task { await loadCategories() }
