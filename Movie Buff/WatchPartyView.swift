@@ -14,8 +14,6 @@ struct WatchPartyTabView: View {
     @State private var showingBuilder = false
     @State private var activeParty: WatchPartyDTO?
 
-    private let service = WatchPartyService()
-
     var body: some View {
         ZStack {
             Theme.backgroundGradient.ignoresSafeArea()
@@ -25,22 +23,14 @@ struct WatchPartyTabView: View {
 
                     if !notifications.watchParties.isEmpty, let uid = auth.user?.id {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("Your Parties")
-                                .font(.sectionTitle)
-                                .foregroundStyle(.white)
+                            partiesHeader(count: notifications.watchParties.count)
                             ForEach(notifications.watchParties) { party in
-                                let action = swipeAction(for: party)
-                                SwipeActionContainer(
-                                    actionLabel: action.label,
-                                    actionIcon: action.icon,
-                                    actionColor: .red,
-                                    perform: { Task { await dismissParty(party) } }
-                                ) {
-                                    Button { activeParty = party } label: {
-                                        WatchPartyInviteRow(party: party, currentUserID: uid)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
+                                WatchPartySwipeRow(
+                                    party: party,
+                                    currentUserID: uid,
+                                    onOpen: { activeParty = party },
+                                    onDismissed: { await notifications.refreshWatchParties() }
+                                )
                             }
                         }
                     } else {
@@ -79,44 +69,50 @@ struct WatchPartyTabView: View {
         .task { await notifications.refreshWatchParties() }
     }
 
-    private func swipeAction(for party: WatchPartyDTO) -> (label: String, icon: String) {
-        if party.isHost { return ("Cancel", "trash.fill") }
-        if party.statusEnum == .lobby { return ("Decline", "xmark") }
-        return ("Leave", "rectangle.portrait.and.arrow.right")
-    }
-
-    private func dismissParty(_ party: WatchPartyDTO) async {
-        if party.isHost {
-            try? await service.end(party.id)
-        } else if party.statusEnum == .lobby {
-            try? await service.decline(party.id)
-        } else {
-            try? await service.end(party.id)
+    private func partiesHeader(count: Int) -> some View {
+        HStack {
+            Text("Your Parties")
+                .font(.sectionTitle)
+                .foregroundStyle(.white)
+            Text("\(count)")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.6))
+                .padding(.horizontal, 8).padding(.vertical, 2)
+                .background(.white.opacity(0.08), in: Capsule())
+            Spacer()
         }
-        await notifications.refreshWatchParties()
     }
 
     private var startCard: some View {
         Button { showingBuilder = true } label: {
-            VStack(spacing: 10) {
+            HStack(spacing: 14) {
                 Image(systemName: "sparkles.tv.fill")
-                    .font(.system(size: 40))
+                    .font(.title2)
                     .foregroundStyle(.black)
-                Text("Start a Watch Party")
-                    .font(.title3.bold())
-                    .foregroundStyle(.black)
-                Text("Pick a movie together — up to 8 people swipe until you all agree.")
-                    .font(.footnote)
-                    .foregroundStyle(.black.opacity(0.7))
-                    .multilineTextAlignment(.center)
+                    .frame(width: 46, height: 46)
+                    .background(.black.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Start a Watch Party")
+                        .font(.headline)
+                        .foregroundStyle(.black)
+                    Text("Pick a movie together — up to 8 swipe until you agree.")
+                        .font(.caption)
+                        .foregroundStyle(.black.opacity(0.65))
+                        .lineLimit(2)
+                }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: "plus.circle.fill")
+                    .font(.title2)
+                    .foregroundStyle(.black.opacity(0.85))
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 26)
-            .padding(.horizontal, 18)
+            .padding(16)
             .background(
                 LinearGradient(colors: [Theme.gold, Theme.goldSoft],
                                startPoint: .topLeading, endPoint: .bottomTrailing),
-                in: RoundedRectangle(cornerRadius: 18)
+                in: RoundedRectangle(cornerRadius: 16)
             )
         }
         .buttonStyle(.plain)
@@ -1144,13 +1140,17 @@ struct WatchPartyInviteRow: View {
     let party: WatchPartyDTO
     let currentUserID: UUID
 
-    /// Everyone still in the party besides me — fills the avatar cluster + title.
+    /// Everyone in the party besides me — fills the avatar cluster + title. Prefers
+    /// still-active members, but falls back to anyone who was in the party (e.g. a
+    /// partner who left after a match) so the row always shows who it's with.
     private var others: [WatchPartyParticipantDTO] {
-        party.inPlayParticipants.filter { $0.user.id != currentUserID }
+        let inPlay = party.inPlayParticipants.filter { $0.user.id != currentUserID }
+        if !inPlay.isEmpty { return inPlay }
+        return party.participants.filter { $0.user.id != currentUserID }
     }
 
-    /// Total people still in the party (me included).
-    private var groupSize: Int { party.inPlayParticipants.count }
+    /// Total people in the party (the shown members plus me).
+    private var groupSize: Int { others.count + 1 }
 
     private var title: String {
         let names = others.map(\.displayLabel)
