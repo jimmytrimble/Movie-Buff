@@ -13,3 +13,15 @@ DerivedData/
 
 # Swift Package Manager (server)
 .build/
+
+# Secrets / PII — never commit these to a public repo
+*.env
+.env
+!.env.example
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.p8
+# DB seed scripts contain real emails / test passwords — keep them local only
+seed_*.sql
+MovieBuffServer/seed_*.sql
