@@ -523,6 +523,25 @@ struct PersonSearchResponse: Codable {
     let results: [PersonSummary]
 }
 
+/// A cast or crew member on a movie, with the TMDb id for navigation into PersonView.
+struct CreditPerson: Codable, Identifiable, Hashable {
+    let tmdbID: Int
+    let name: String
+    let role: String?
+    let profileURL: String?
+
+    var id: Int { tmdbID }
+    var profileImageURL: URL? { profileURL.flatMap(URL.init(string:)) }
+    var personSummary: PersonSummary {
+        PersonSummary(tmdbID: tmdbID, name: name, profileURL: profileURL, knownFor: role)
+    }
+}
+
+struct MovieCredits: Codable, Hashable {
+    let cast: [CreditPerson]
+    let directors: [CreditPerson]
+}
+
 struct PersonMovieCredit: Codable, Identifiable, Hashable {
     let imdbID: String
     let title: String

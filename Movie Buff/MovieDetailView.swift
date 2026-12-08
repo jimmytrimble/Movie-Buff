@@ -15,6 +15,8 @@ struct MovieDetailView: View {
     @Environment(AuthStore.self) private var auth
 
     @State private var detail: MovieDetail?
+    @State private var credits: MovieCredits?
+    @State private var selectedPerson: PersonSummary?
     @State private var sourcesState: SourcesState = .loading
     @State private var isLoading = true
     @State private var isSaved = false
@@ -111,7 +113,11 @@ struct MovieDetailView: View {
             }
         }
         #endif
+        .navigationDestination(item: $selectedPerson) { person in
+            PersonView(person: person)
+        }
         .task { await load() }
+        .task(id: imdbID) { await loadCredits() }
     }
 
     @ViewBuilder
@@ -212,11 +218,14 @@ struct MovieDetailView: View {
             if let genre = detail.genre, genre != "N/A" {
                 InfoRow(label: "Genre", value: genre)
             }
-            if let director = detail.director, director != "N/A" {
-                InfoRow(label: "Director", value: director)
-            }
-            if let actors = detail.actors, actors != "N/A" {
-                InfoRow(label: "Cast", value: actors)
+            // Fall back to OMDB's text Director/Cast only until the rich TMDb credits load.
+            if !hasRichCredits {
+                if let director = detail.director, director != "N/A" {
+                    InfoRow(label: "Director", value: director)
+                }
+                if let actors = detail.actors, actors != "N/A" {
+                    InfoRow(label: "Cast", value: actors)
+                }
             }
             if let plot = detail.plot, plot != "N/A" {
                 VStack(alignment: .leading, spacing: 6) {
@@ -225,8 +234,69 @@ struct MovieDetailView: View {
                 }
                 .padding(.top, 8)
             }
+
+            castSection
         }
         .padding()
+    }
+
+    private var hasRichCredits: Bool {
+        guard let credits else { return false }
+        return !(credits.cast.isEmpty && credits.directors.isEmpty)
+    }
+
+    @ViewBuilder
+    private var castSection: some View {
+        if hasRichCredits, let credits {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Cast & Crew")
+                    .font(.headline)
+                    .foregroundStyle(.white.opacity(0.85))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 14) {
+                        ForEach(credits.directors) { personCard($0) }
+                        ForEach(credits.cast) { personCard($0) }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+            .padding(.top, 8)
+        }
+    }
+
+    private func personCard(_ person: CreditPerson) -> some View {
+        Button { selectedPerson = person.personSummary } label: {
+            VStack(spacing: 6) {
+                AsyncImage(url: person.profileImageURL) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image.resizable().aspectRatio(contentMode: .fill)
+                    default:
+                        ZStack {
+                            Theme.surface
+                            Image(systemName: "person.fill").foregroundStyle(.white.opacity(0.35))
+                        }
+                    }
+                }
+                .frame(width: 72, height: 72)
+                .clipShape(Circle())
+                .overlay(Circle().stroke(.white.opacity(0.1), lineWidth: 1))
+
+                Text(person.name)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                if let role = person.role, !role.isEmpty {
+                    Text(role)
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.55))
+                        .lineLimit(1)
+                }
+            }
+            .frame(width: 84)
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -370,6 +440,12 @@ struct MovieDetailView: View {
                 isWatched = watched.contains { $0.imdbID == imdbID }
             }
         }
+    }
+
+    /// Loads the rich TMDb cast & crew. Best-effort — stays silent on failure so
+    /// the detail screen still shows OMDB's text Director/Cast fallback.
+    private func loadCredits() async {
+        credits = try? await service.credits(imdbID: imdbID)
     }
 
     /// Routes non-premium users to the right upsell. Returns true if the caller

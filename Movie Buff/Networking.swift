@@ -293,6 +293,10 @@ struct MovieService {
         try await client.request(path: "/movies/\(imdbID)", authorized: true)
     }
 
+    func credits(imdbID: String) async throws -> MovieCredits {
+        try await client.request(path: "/movies/\(imdbID)/credits", authorized: true)
+    }
+
     func savedMovies() async throws -> [SavedMovie] {
         try await client.request(path: "/me/movies", authorized: true)
     }

@@ -14,6 +14,8 @@ struct WatchPartyTabView: View {
     @State private var showingBuilder = false
     @State private var activeParty: WatchPartyDTO?
 
+    private let service = WatchPartyService()
+
     var body: some View {
         ZStack {
             Theme.backgroundGradient.ignoresSafeArea()
@@ -27,10 +29,18 @@ struct WatchPartyTabView: View {
                                 .font(.sectionTitle)
                                 .foregroundStyle(.white)
                             ForEach(notifications.watchParties) { party in
-                                Button { activeParty = party } label: {
-                                    WatchPartyInviteRow(party: party, currentUserID: uid)
+                                let action = swipeAction(for: party)
+                                SwipeActionContainer(
+                                    actionLabel: action.label,
+                                    actionIcon: action.icon,
+                                    actionColor: .red,
+                                    perform: { Task { await dismissParty(party) } }
+                                ) {
+                                    Button { activeParty = party } label: {
+                                        WatchPartyInviteRow(party: party, currentUserID: uid)
+                                    }
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
                     } else {
@@ -67,6 +77,23 @@ struct WatchPartyTabView: View {
             }
         }
         .task { await notifications.refreshWatchParties() }
+    }
+
+    private func swipeAction(for party: WatchPartyDTO) -> (label: String, icon: String) {
+        if party.isHost { return ("Cancel", "trash.fill") }
+        if party.statusEnum == .lobby { return ("Decline", "xmark") }
+        return ("Leave", "rectangle.portrait.and.arrow.right")
+    }
+
+    private func dismissParty(_ party: WatchPartyDTO) async {
+        if party.isHost {
+            try? await service.end(party.id)
+        } else if party.statusEnum == .lobby {
+            try? await service.decline(party.id)
+        } else {
+            try? await service.end(party.id)
+        }
+        await notifications.refreshWatchParties()
     }
 
     private var startCard: some View {
@@ -1195,19 +1222,28 @@ struct SwipeActionContainer<Content: View>: View {
     let actionIcon: String
     let actionColor: Color
     let perform: () -> Void
-    @ViewBuilder let content: () -> Content
+    @ViewBuilder var content: () -> Content
 
     @State private var offset: CGFloat = 0
-    private let revealWidth: CGFloat = 92
+    @GestureState private var dragWidth: CGFloat = 0
+    private let revealWidth: CGFloat = 96
+    private let radius: CGFloat = 12
+
+    /// Committed offset plus the live drag, clamped to the reveal range.
+    private var currentOffset: CGFloat {
+        min(0, max(-revealWidth, offset + dragWidth))
+    }
 
     var body: some View {
         ZStack(alignment: .trailing) {
+            // Trailing action, revealed as the row slides left.
             Button {
-                withAnimation(.spring(duration: 0.25)) { offset = 0 }
+                Haptics.light()
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { offset = 0 }
                 perform()
             } label: {
-                VStack(spacing: 4) {
-                    Image(systemName: actionIcon).font(.title3)
+                VStack(spacing: 3) {
+                    Image(systemName: actionIcon).font(.subheadline.weight(.bold))
                     Text(actionLabel).font(.caption2.weight(.semibold))
                 }
                 .foregroundStyle(.white)
@@ -1216,26 +1252,27 @@ struct SwipeActionContainer<Content: View>: View {
                 .background(actionColor)
             }
             .buttonStyle(.plain)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .opacity(currentOffset < -2 ? 1 : 0)   // not tappable while closed
 
             content()
-                .offset(x: offset)
-                .gesture(
-                    DragGesture(minimumDistance: 12)
-                        .onChanged { value in
-                            if value.translation.width < 0 {
-                                offset = max(-revealWidth, value.translation.width)
-                            } else if offset < 0 {
-                                offset = min(0, -revealWidth + value.translation.width)
-                            }
-                        }
-                        .onEnded { value in
-                            withAnimation(.spring(duration: 0.25)) {
-                                offset = (value.translation.width < -revealWidth / 2) ? -revealWidth : 0
-                            }
-                        }
-                )
+                .offset(x: currentOffset)
         }
+        .clipShape(RoundedRectangle(cornerRadius: radius))
+        // Low-priority so taps still reach the row; only near-horizontal drags swipe.
+        .gesture(
+            DragGesture(minimumDistance: 20)
+                .updating($dragWidth) { value, state, _ in
+                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                    state = value.translation.width
+                }
+                .onEnded { value in
+                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                    let projected = offset + value.translation.width
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                        offset = projected < -revealWidth / 2 ? -revealWidth : 0
+                    }
+                }
+        )
     }
 }
 

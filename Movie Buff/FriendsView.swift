@@ -183,10 +183,17 @@ struct FriendsView: View {
                         section(title: "Friends", count: accepted.count) {
                             VStack(spacing: 10) {
                                 ForEach(accepted) { friend in
-                                    NavigationLink(value: friend) {
-                                        FriendRow(friend: friend)
+                                    SwipeActionContainer(
+                                        actionLabel: "Remove",
+                                        actionIcon: "person.badge.minus",
+                                        actionColor: .red,
+                                        perform: { Task { await removeOrDecline(friend) } }
+                                    ) {
+                                        NavigationLink(value: friend) {
+                                            FriendRow(friend: friend)
+                                        }
+                                        .buttonStyle(.plain)
                                     }
-                                    .buttonStyle(.plain)
                                 }
                             }
                         }
@@ -242,6 +249,8 @@ struct FriendsView: View {
                             Image(systemName: "bubble.left.and.bubble.right.fill")
                                 .font(.title3)
                                 .foregroundStyle(Theme.accent)
+                                .padding(.top, 5)
+                                .padding(.trailing, 5)
                             if messagesUnread > 0 {
                                 Text("\(messagesUnread)")
                                     .font(.caption2.weight(.bold))
@@ -250,7 +259,7 @@ struct FriendsView: View {
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 2)
                                     .background(Color.red, in: Capsule())
-                                    .offset(x: 8, y: -6)
+                                    .offset(x: 3, y: -3)
                                     .transition(.scale.combined(with: .opacity))
                             }
                         }
@@ -265,6 +274,8 @@ struct FriendsView: View {
                         Image(systemName: "bell.fill")
                             .font(.title3)
                             .foregroundStyle(Theme.accent)
+                            .padding(.top, 5)
+                            .padding(.trailing, 5)
                         if notifications.totalNotificationCount > 0 {
                             Text("\(notifications.totalNotificationCount)")
                                 .font(.caption2.weight(.bold))
@@ -273,7 +284,7 @@ struct FriendsView: View {
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 2)
                                 .background(Color.red, in: Capsule())
-                                .offset(x: 8, y: -6)
+                                .offset(x: 3, y: -3)
                                 .transition(.scale.combined(with: .opacity))
                         }
                     }

@@ -64,6 +64,36 @@ struct TMDbService {
         return try response.content.decode(TMDbExternalIDs.self)
     }
 
+    // MARK: - Movie credits
+
+    /// Resolves an IMDb ID to a TMDb movie/TV id via the `/find` endpoint.
+    func findByIMDb(imdbID: String) async throws -> (id: Int, mediaType: String)? {
+        let uri = URI(string: "\(Self.baseURL)/find/\(imdbID)")
+        let response = try await client.get(uri) { req in
+            try req.query.encode(["api_key": apiKey, "external_source": "imdb_id"])
+        }
+        guard response.status == .ok else {
+            throw Abort(.badGateway, reason: "TMDb find responded with \(response.status.code)")
+        }
+        let found = try response.content.decode(TMDbFindResponse.self)
+        if let movie = found.movieResults.first { return (movie.id, "movie") }
+        if let tv = found.tvResults.first { return (tv.id, "tv") }
+        return nil
+    }
+
+    /// Full cast + crew for a movie or TV show.
+    func credits(tmdbID: Int, mediaType: String) async throws -> TMDbCreditsResponse {
+        let path = mediaType == "tv" ? "tv" : "movie"
+        let uri = URI(string: "\(Self.baseURL)/\(path)/\(tmdbID)/credits")
+        let response = try await client.get(uri) { req in
+            try req.query.encode(["api_key": apiKey])
+        }
+        guard response.status == .ok else {
+            throw Abort(.badGateway, reason: "TMDb credits responded with \(response.status.code)")
+        }
+        return try response.content.decode(TMDbCreditsResponse.self)
+    }
+
     // MARK: - Trailers
 
     /// Returns all YouTube video IDs for a movie, ordered by preference:
@@ -190,6 +220,41 @@ struct TMDbExternalIDs: Content {
 
     enum CodingKeys: String, CodingKey {
         case imdbID = "imdb_id"
+    }
+}
+
+struct TMDbFindResponse: Content {
+    let movieResults: [TMDbFindItem]
+    let tvResults: [TMDbFindItem]
+
+    enum CodingKeys: String, CodingKey {
+        case movieResults = "movie_results"
+        case tvResults = "tv_results"
+    }
+}
+
+struct TMDbFindItem: Content {
+    let id: Int
+}
+
+struct TMDbCreditsResponse: Content {
+    let cast: [TMDbCreditMember]
+    let crew: [TMDbCreditMember]
+}
+
+struct TMDbCreditMember: Content {
+    let id: Int
+    let name: String
+    let character: String?
+    let job: String?
+    let department: String?
+    let profilePath: String?
+    let order: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, character, job, department
+        case profilePath = "profile_path"
+        case order
     }
 }
 

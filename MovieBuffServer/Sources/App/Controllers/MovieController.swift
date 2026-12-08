@@ -13,6 +13,7 @@ struct MovieController: RouteCollection {
         movies.get("feed", use: feed)
         movies.get("categories", use: categories)
         movies.get(":imdbID", use: detail)
+        movies.get(":imdbID", "credits", use: credits)
 
         // Premium: saved-list read/write requires a subscription.
         let premium = protected.grouped(PremiumMiddleware())
@@ -396,6 +397,43 @@ struct MovieController: RouteCollection {
             genres: genres,
             trailerYouTubeKey: trailerKey
         )
+    }
+
+    /// Full cast (top-billed) + directors for a movie, resolved via TMDb. Free to view.
+    @Sendable
+    func credits(req: Request) async throws -> MovieCreditsDTO {
+        guard let imdbID = req.parameters.get("imdbID"), !imdbID.isEmpty else {
+            throw Abort(.badRequest, reason: "Missing imdbID")
+        }
+        let service = try TMDbService.make(for: req)
+        guard let found = try await service.findByIMDb(imdbID: imdbID) else {
+            return MovieCreditsDTO(cast: [], directors: [])
+        }
+        let credits = try await service.credits(tmdbID: found.id, mediaType: found.mediaType)
+
+        func profile(_ path: String?) -> String? {
+            path.map { "https://image.tmdb.org/t/p/w185\($0)" }
+        }
+
+        let cast = credits.cast
+            .sorted { ($0.order ?? Int.max) < ($1.order ?? Int.max) }
+            .prefix(20)
+            .map {
+                CreditPersonDTO(tmdbID: $0.id, name: $0.name, role: $0.character, profileURL: profile($0.profilePath))
+            }
+
+        // Movies list a Director; TV shows don't, so fall back to top creators/EPs.
+        let directorJobs: Set<String> = ["Director", "Creator", "Executive Producer"]
+        var seenDirectors = Set<Int>()
+        let directors = credits.crew
+            .filter { directorJobs.contains($0.job ?? "") }
+            .filter { seenDirectors.insert($0.id).inserted }
+            .prefix(4)
+            .map {
+                CreditPersonDTO(tmdbID: $0.id, name: $0.name, role: $0.job, profileURL: profile($0.profilePath))
+            }
+
+        return MovieCreditsDTO(cast: Array(cast), directors: Array(directors))
     }
 
     private static func fetchWatchMode(imdbID: String, includeTrailer: Bool, req: Request) async -> (streaming: [StreamingOption], genres: [String], trailerKey: String?) {

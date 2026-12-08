@@ -33,3 +33,17 @@ struct PersonMovieCreditDTO: Content {
 struct PersonMovieCreditsResponse: Content {
     let results: [PersonMovieCreditDTO]
 }
+
+/// A cast or crew member on a movie, carrying the TMDb person id so the client
+/// can route into the existing person-filmography flow.
+struct CreditPersonDTO: Content {
+    let tmdbID: Int
+    let name: String
+    let role: String?      // character (cast) or job (crew, e.g. "Director")
+    let profileURL: String?
+}
+
+struct MovieCreditsDTO: Content {
+    let cast: [CreditPersonDTO]
+    let directors: [CreditPersonDTO]
+}
