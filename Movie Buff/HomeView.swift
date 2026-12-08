@@ -16,6 +16,20 @@ enum Theme {
     )
 }
 
+extension View {
+    /// A searchable field that stays pinned at the top while scrolling (iOS uses the
+    /// always-visible navigation-bar drawer; other platforms fall back to default).
+    func pinnedSearchable(text: Binding<String>, prompt: String) -> some View {
+        #if os(iOS)
+        return searchable(text: text,
+                          placement: .navigationBarDrawer(displayMode: .always),
+                          prompt: prompt)
+        #else
+        return searchable(text: text, prompt: prompt)
+        #endif
+    }
+}
+
 extension Font {
     /// Section-header title (e.g. "Popular Movies", "Saved", "Friends").
     static var sectionTitle: Font { .system(.title3, design: .default).weight(.black) }
@@ -300,7 +314,7 @@ struct BrowseView: View {
         .toolbarBackground(Theme.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
-        .searchable(text: $searchQuery, prompt: "Search movies or people")
+        .pinnedSearchable(text: $searchQuery, prompt: "Search movies or people")
         .searchSuggestions {
             if trimmedQuery.isEmpty, !recentSearches.isEmpty {
                 Section("Recent") {
