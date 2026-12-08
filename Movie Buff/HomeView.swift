@@ -373,7 +373,7 @@ struct BrowseView: View {
                 .font(.marqueeLabel)
                 .foregroundStyle(Theme.gold)
                 .tracking(4)
-            Text("Babe I love you")
+            Text("Discover your next favorite")
                 .font(.system(.title2, design: .default).weight(.black))
                 .foregroundStyle(.white)
         }
