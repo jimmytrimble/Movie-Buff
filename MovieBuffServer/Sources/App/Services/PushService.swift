@@ -29,7 +29,7 @@ enum PushService {
     }
 
     struct WatchPartyPayload: Codable {
-        let type: String        // "watch_party_invite" | "watch_party_match"
+        let type: String        // "watch_party_invite" | "watch_party_match" | "watch_party_decline"
         let partyID: String
         let imdbID: String?
     }
@@ -92,6 +92,26 @@ enum PushService {
                 type: "watch_party_match",
                 partyID: partyID.uuidString,
                 imdbID: imdbID
+            ),
+            on: req
+        )
+    }
+
+    static func sendWatchPartyDecline(
+        recipientID: User.IDValue,
+        declinerDisplayName: String,
+        partyID: UUID,
+        on req: Request
+    ) async {
+        await sendGeneric(
+            to: recipientID,
+            title: "Watch Party declined",
+            subtitle: "\(declinerDisplayName) can't make your watch party",
+            body: nil,
+            payload: WatchPartyPayload(
+                type: "watch_party_decline",
+                partyID: partyID.uuidString,
+                imdbID: nil
             ),
             on: req
         )

@@ -113,7 +113,6 @@ struct FriendsView: View {
 
     private let service = FriendService()
     private let messageService = MessageService()
-    private let partyService = WatchPartyService()
 
     private var trimmedQuery: String {
         searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -557,36 +556,12 @@ struct FriendsView: View {
 
     @ViewBuilder
     private func watchPartyRow(_ party: WatchPartyDTO, uid: UUID) -> some View {
-        let appearance = swipeActionAppearance(for: party)
-        SwipeActionContainer(
-            actionLabel: appearance.0,
-            actionIcon: appearance.1,
-            actionColor: .red,
-            perform: { Task { await dismissParty(party) } }
-        ) {
-            Button { activeParty = party } label: {
-                WatchPartyInviteRow(party: party, currentUserID: uid)
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private func swipeActionAppearance(for party: WatchPartyDTO) -> (String, String) {
-        if party.isHost { return ("Cancel", "trash.fill") }
-        if party.statusEnum == .lobby { return ("Decline", "xmark") }
-        return ("Leave", "rectangle.portrait.and.arrow.right")
-    }
-
-    /// Host cancels the whole party; invitees decline (lobby) or leave (active).
-    private func dismissParty(_ party: WatchPartyDTO) async {
-        if party.isHost {
-            try? await partyService.end(party.id)
-        } else if party.statusEnum == .lobby {
-            try? await partyService.decline(party.id)
-        } else {
-            try? await partyService.end(party.id)
-        }
-        await notifications.refreshWatchParties()
+        WatchPartySwipeRow(
+            party: party,
+            currentUserID: uid,
+            onOpen: { activeParty = party },
+            onDismissed: { await notifications.refreshWatchParties() }
+        )
     }
 }
 
@@ -980,10 +955,12 @@ struct NotificationsInboxView: View {
             sectionHeader("Watch Parties", count: notifications.watchParties.count)
             if let uid = auth.user?.id {
                 ForEach(notifications.watchParties) { party in
-                    Button { activeParty = party } label: {
-                        WatchPartyInviteRow(party: party, currentUserID: uid)
-                    }
-                    .buttonStyle(.plain)
+                    WatchPartySwipeRow(
+                        party: party,
+                        currentUserID: uid,
+                        onOpen: { activeParty = party },
+                        onDismissed: { await notifications.refreshWatchParties() }
+                    )
                 }
             }
         }

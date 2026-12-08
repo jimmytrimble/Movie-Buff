@@ -232,7 +232,7 @@ struct WatchPartyController: RouteCollection {
 
     @Sendable
     func decline(req: Request) async throws -> HTTPStatus {
-        let (_, party, userID) = try await loadParty(req)
+        let (user, party, userID) = try await loadParty(req)
         guard let mine = party.participants.first(where: { $0.$user.id == userID }) else {
             throw Abort(.forbidden)
         }
@@ -241,6 +241,13 @@ struct WatchPartyController: RouteCollection {
         } else {
             mine.status = WatchPartyParticipantStatus.declined.rawValue
             try await mine.save(on: req.db)
+            // Let the host know this invitee bowed out.
+            await PushService.sendWatchPartyDecline(
+                recipientID: party.$host.id,
+                declinerDisplayName: user.displayName,
+                partyID: try party.requireID(),
+                on: req
+            )
         }
         return .noContent
     }

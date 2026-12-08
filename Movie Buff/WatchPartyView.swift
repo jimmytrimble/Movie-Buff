@@ -1144,25 +1144,22 @@ struct WatchPartyInviteRow: View {
     let party: WatchPartyDTO
     let currentUserID: UUID
 
-    private var icon: String {
-        switch party.statusEnum {
-        case .matched: return "checkmark.seal.fill"
-        case .active:  return "film.stack.fill"
-        default:       return "film.stack"
-        }
+    /// Everyone still in the party besides me — fills the avatar cluster + title.
+    private var others: [WatchPartyParticipantDTO] {
+        party.inPlayParticipants.filter { $0.user.id != currentUserID }
     }
 
+    /// Total people still in the party (me included).
+    private var groupSize: Int { party.inPlayParticipants.count }
+
     private var title: String {
-        if party.isHost {
-            let others = party.others(excluding: currentUserID)
-                .filter { $0.statusEnum != .declined && $0.statusEnum != .left }
-            if let first = others.first {
-                let extra = others.count - 1
-                return extra > 0 ? "\(first.displayLabel) +\(extra)" : first.displayLabel
-            }
-            return "Your watch party"
+        let names = others.map(\.displayLabel)
+        switch names.count {
+        case 0:  return party.isHost ? "Your watch party" : party.hostLabel
+        case 1:  return names[0]
+        case 2:  return "\(names[0]) & \(names[1])"
+        default: return "\(names[0]), \(names[1]) +\(names.count - 2)"
         }
-        return party.hostLabel
     }
 
     private var subtitle: String {
@@ -1189,15 +1186,17 @@ struct WatchPartyInviteRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: icon)
-                .foregroundStyle(Theme.accent)
-                .font(.title3)
-                .frame(width: 40, height: 40)
-                .background(Theme.accent.opacity(0.15), in: Circle())
+            avatarCluster
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                Text(subtitle).font(.caption).foregroundStyle(.white.opacity(0.6))
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.6))
+                    .lineLimit(1)
             }
 
             Spacer()
@@ -1210,6 +1209,103 @@ struct WatchPartyInviteRow: View {
         }
         .padding(12)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// Overlapping initial bubbles for the other members, with a people-count
+    /// badge once the group reaches three.
+    private var avatarCluster: some View {
+        let shown = Array(others.prefix(2))
+        return ZStack(alignment: .topTrailing) {
+            HStack(spacing: -12) {
+                if shown.isEmpty {
+                    Image(systemName: "film.stack")
+                        .foregroundStyle(Theme.accent)
+                        .font(.title3)
+                        .frame(width: 40, height: 40)
+                        .background(Theme.accent.opacity(0.15), in: Circle())
+                } else {
+                    ForEach(shown) { participant in
+                        PartyAvatarBubble(label: participant.displayLabel, size: 40)
+                    }
+                }
+            }
+            if groupSize >= 3 {
+                Text("\(groupSize)")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(minWidth: 14)
+                    .padding(.vertical, 2).padding(.horizontal, 5)
+                    .background(Theme.accent, in: Capsule())
+                    .overlay(Capsule().stroke(Theme.surface, lineWidth: 1.5))
+                    .offset(x: 8, y: -6)
+            }
+        }
+    }
+}
+
+/// A single gold bubble showing a member's first initial, used in the party cluster.
+private struct PartyAvatarBubble: View {
+    let label: String
+    let size: CGFloat
+
+    private var initial: String {
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.first.map { String($0).uppercased() } ?? "?"
+    }
+
+    var body: some View {
+        Circle()
+            .fill(LinearGradient(colors: [Theme.gold, Theme.goldSoft],
+                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+            .frame(width: size, height: size)
+            .overlay(
+                Text(initial)
+                    .font(.system(size: size * 0.42, weight: .black))
+                    .foregroundStyle(.black)
+            )
+            .overlay(Circle().stroke(Theme.surface, lineWidth: 2))
+    }
+}
+
+/// Watch-party row wrapped in swipe-to-dismiss. Host → "Cancel" the party; invitee
+/// in the lobby → "Decline" (notifies the host); otherwise → "Leave".
+struct WatchPartySwipeRow: View {
+    let party: WatchPartyDTO
+    let currentUserID: UUID
+    let onOpen: () -> Void
+    let onDismissed: () async -> Void
+
+    private let service = WatchPartyService()
+
+    private var appearance: (label: String, icon: String) {
+        if party.isHost { return ("Cancel", "trash.fill") }
+        if party.statusEnum == .lobby { return ("Decline", "xmark") }
+        return ("Leave", "rectangle.portrait.and.arrow.right")
+    }
+
+    var body: some View {
+        SwipeActionContainer(
+            actionLabel: appearance.label,
+            actionIcon: appearance.icon,
+            actionColor: .red,
+            perform: { Task { await dismiss() } }
+        ) {
+            Button(action: onOpen) {
+                WatchPartyInviteRow(party: party, currentUserID: currentUserID)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func dismiss() async {
+        if party.isHost {
+            try? await service.end(party.id)
+        } else if party.statusEnum == .lobby {
+            try? await service.decline(party.id)
+        } else {
+            try? await service.end(party.id)
+        }
+        await onDismissed()
     }
 }
 
