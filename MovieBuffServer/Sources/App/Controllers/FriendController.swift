@@ -90,11 +90,13 @@ struct FriendController: RouteCollection {
             excludedIDs.insert(friendship.$addressee.id)
         }
 
-        // SQLite LIKE is case-insensitive for ASCII, so `~~` gives contains-match on displayName + email.
+        // Match on the public name fields (displayName or the optional real name).
+        // SQLite LIKE is case-insensitive for ASCII, so `~~` is a contains-match.
+        // Email is intentionally NOT searchable — users are found by name, not email.
         let matches = try await User.query(on: req.db)
             .group(.or) { group in
                 group.filter(\.$displayName ~~ query)
-                group.filter(\.$email ~~ query.lowercased())
+                group.filter(\.$name ~~ query)
             }
             .limit(25)
             .all()

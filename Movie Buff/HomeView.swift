@@ -1,16 +1,80 @@
 import SwiftUI
 
+extension Color {
+    /// A color that resolves differently in light vs. dark mode. Lets `Theme`
+    /// expose one semantic token that adapts automatically with `colorScheme`.
+    static func dynamic(light: Color, dark: Color) -> Color {
+        #if canImport(UIKit)
+        return Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark ? UIColor(dark) : UIColor(light)
+        })
+        #else
+        return dark
+        #endif
+    }
+}
+
+/// Semantic, theme-adaptive design tokens. Dark values match the original look, so
+/// dark mode is unchanged; light values are tuned for the new light appearance.
+/// Prefer these over raw `.white`/`.black` so screens render correctly in both themes.
 enum Theme {
-    static let background = Color(red: 0.03, green: 0.03, blue: 0.03)
-    static let surface = Color(red: 0.11, green: 0.10, blue: 0.10)
+    // MARK: Brand accent (gold in both themes)
     static let gold = Color(red: 0.94, green: 0.72, blue: 0.10)
     static let goldSoft = Color(red: 0.78, green: 0.58, blue: 0.08)
     static let accent = gold
+    /// Foreground for content sitting on top of the accent (always dark).
+    static let onAccent = Color.black
+    static let accentGradient = LinearGradient(
+        colors: [gold, goldSoft], startPoint: .topLeading, endPoint: .bottomTrailing
+    )
+
+    // MARK: Surfaces
+    static let background = Color.dynamic(
+        light: Color(red: 0.98, green: 0.98, blue: 0.99),
+        dark:  Color(red: 0.03, green: 0.03, blue: 0.03)
+    )
+    static let surface = Color.dynamic(
+        light: Color.white,
+        dark:  Color(red: 0.11, green: 0.10, blue: 0.10)
+    )
+    static let surfaceElevated = Color.dynamic(
+        light: Color(red: 0.95, green: 0.95, blue: 0.96),
+        dark:  Color(red: 0.16, green: 0.15, blue: 0.15)
+    )
+
+    // MARK: Text
+    static let textPrimary = Color.dynamic(
+        light: Color(red: 0.07, green: 0.07, blue: 0.08),
+        dark:  Color.white
+    )
+    static let textSecondary = Color.dynamic(
+        light: Color.black.opacity(0.55),
+        dark:  Color.white.opacity(0.60)
+    )
+    static let textTertiary = Color.dynamic(
+        light: Color.black.opacity(0.40),
+        dark:  Color.white.opacity(0.40)
+    )
+
+    // MARK: Lines & fills
+    /// Hairline for dividers and subtle card borders.
+    static let divider = Color.dynamic(
+        light: Color.black.opacity(0.10),
+        dark:  Color.white.opacity(0.08)
+    )
+    static let hairline = divider
+    /// Neutral fill for chips, pills, and inset controls (the old `.white.opacity(0.08)`).
+    static let fill = Color.dynamic(
+        light: Color.black.opacity(0.05),
+        dark:  Color.white.opacity(0.08)
+    )
 
     static let backgroundGradient = LinearGradient(
         colors: [
-            Color(red: 0.06, green: 0.05, blue: 0.05),
-            Color(red: 0.02, green: 0.02, blue: 0.02)
+            Color.dynamic(light: Color(red: 1, green: 1, blue: 1),
+                          dark: Color(red: 0.06, green: 0.05, blue: 0.05)),
+            Color.dynamic(light: Color(red: 0.96, green: 0.96, blue: 0.97),
+                          dark: Color(red: 0.02, green: 0.02, blue: 0.02))
         ],
         startPoint: .top, endPoint: .bottom
     )
@@ -66,8 +130,8 @@ struct HomeView: View {
                 .tabItem { Label("Reels", systemImage: "play.house") }
                 .toolbarBackground(Theme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
-            NavigationStack { SavedView() }
-                .tabItem { Label("Saved", systemImage: "bookmark.fill") }
+            NavigationStack { DiscoverView() }
+                .tabItem { Label("Find", systemImage: "sparkles") }
                 .toolbarBackground(Theme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
             NavigationStack {
@@ -89,8 +153,8 @@ struct HomeView: View {
                 .toolbarBackground(Theme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
                 .badge(notifications.watchPartyInviteCount)
-            NavigationStack { FriendsView() }
-                .tabItem { Label("Friends", systemImage: "person.2.fill") }
+            ProfileView()
+                .tabItem { Label("Profile", systemImage: "person.crop.circle") }
                 .toolbarBackground(Theme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
                 .badge(notifications.incomingRequestCount)
@@ -210,10 +274,18 @@ final class BrowseFeedStore {
         }
     }
 
+    /// Genres that don't yield good browse results (empty/irrelevant) — hidden from the
+    /// filter bar even if the server still returns them. Defensive: the server now returns
+    /// a curated list, but this keeps the UI clean before a redeploy.
+    private static let hiddenCategories: Set<String> = [
+        "adult", "news", "talk show", "game show", "reality", "reality tv", "short"
+    ]
+
     func loadCategoriesIfNeeded() async {
         guard categories.isEmpty else { return }
         do {
-            categories = try await service.categories()
+            let loaded = try await service.categories()
+            categories = loaded.filter { !Self.hiddenCategories.contains($0.lowercased()) }
         } catch {
             // Categories are optional — fall back to just "All".
         }
@@ -223,6 +295,7 @@ final class BrowseFeedStore {
 struct BrowseView: View {
     @Environment(AuthStore.self) private var auth
     @Environment(BrowseFeedStore.self) private var browseFeed
+    @Environment(SubscriptionStore.self) private var subscriptions
 
     enum SearchScope: String, CaseIterable, Identifiable {
         case movies
@@ -231,8 +304,9 @@ struct BrowseView: View {
         var label: String { self == .movies ? "Movies" : "People" }
     }
 
-    @State private var showingProfile = false
     @State private var searchResults: [MovieSummary] = []
+    @State private var showingMessages = false
+    @State private var messagesUnread = 0
     @State private var peopleResults: [PersonSummary] = []
     @State private var selectedCategory: String? = nil
     @State private var searchQuery = ""
@@ -245,8 +319,13 @@ struct BrowseView: View {
 
     private let service = MovieService()
     private let peopleService = PeopleService()
+    private let messageService = MessageService()
     private let columns = [GridItem(.flexible(), spacing: 14),
                            GridItem(.flexible(), spacing: 14)]
+
+    private func refreshMessagesUnread() async {
+        if auth.isPremium { messagesUnread = (try? await messageService.unreadCount()) ?? 0 }
+    }
 
     private var trimmedQuery: String {
         searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -282,7 +361,6 @@ struct BrowseView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     if !isSearchingMode {
-                        heroBanner
                         if !categories.isEmpty {
                             categoryFilter
                         }
@@ -313,7 +391,6 @@ struct BrowseView: View {
         #endif
         .toolbarBackground(Theme.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
         .pinnedSearchable(text: $searchQuery, prompt: "Search movies or people")
         .searchSuggestions {
             if trimmedQuery.isEmpty, !recentSearches.isEmpty {
@@ -330,25 +407,24 @@ struct BrowseView: View {
         .task(id: selectedCategory) { await browseFeed.loadIfNeeded(category: selectedCategory) }
         .task { await browseFeed.loadFeedIfNeeded() }
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { showingMessages = true } label: {
+                    MessagesIconLabel(unread: messagesUnread)
+                }
+            }
             ToolbarItem(placement: .principal) {
                 Image("MovieBuffClear")
                     .resizable()
                     .scaledToFit()
                     .frame(height: 100)
             }
-            ToolbarItem(placement: .automatic) {
-                Button {
-                    showingProfile = true
-                } label: {
-                    Image(systemName: "person.crop.circle.fill")
-                        .font(.title2)
-                        .foregroundStyle(Theme.accent)
-                }
-            }
         }
-        .sheet(isPresented: $showingProfile) {
-            ProfileView().environment(auth)
+        .sheet(isPresented: $showingMessages, onDismiss: { Task { await refreshMessagesUnread() } }) {
+            MessagesView()
+                .environment(auth)
+                .environment(subscriptions)
         }
+        .task { await refreshMessagesUnread() }
         .navigationDestination(for: MovieSummary.self) { movie in
             MovieDetailView(imdbID: movie.imdbID)
         }
@@ -365,21 +441,6 @@ struct BrowseView: View {
         }
         .pickerStyle(.segmented)
         .padding(.horizontal)
-    }
-
-    private var heroBanner: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("NOW SHOWING")
-                .font(.marqueeLabel)
-                .foregroundStyle(Theme.gold)
-                .tracking(4)
-            Text("Discover your next favorite")
-                .font(.system(.title2, design: .default).weight(.black))
-                .foregroundStyle(.white)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal)
-        .padding(.top, 8)
     }
 
     private var categoryFilter: some View {
@@ -432,7 +493,7 @@ struct BrowseView: View {
                 .font(.title3)
                 .foregroundStyle(Theme.accent)
                 .padding(8)
-                .background(.white.opacity(0.08), in: Circle())
+                .background(Theme.fill, in: Circle())
         }
     }
 
@@ -440,19 +501,19 @@ struct BrowseView: View {
         HStack {
             Text(sectionTitle)
                 .font(.sectionTitle)
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.textPrimary)
             if isSearching || (isLoadingBrowse && browseMovies.isEmpty) {
-                ProgressView().tint(.white.opacity(0.6)).scaleEffect(0.8)
+                ProgressView().tint(Theme.textSecondary).scaleEffect(0.8)
             }
             Spacer()
             let count = isSearchingMode && searchScope == .people ? peopleResults.count : displayedMovies.count
             if count > 0 {
                 Text("\(count)")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Theme.textSecondary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
-                    .background(.white.opacity(0.08), in: Capsule())
+                    .background(Theme.fill, in: Capsule())
             }
         }
         .padding(.horizontal)
@@ -485,6 +546,13 @@ struct BrowseView: View {
             }
         } else {
             LazyVStack(alignment: .leading, spacing: 24) {
+                if let featured = browseFeed.sections.first?.items.first {
+                    NavigationLink(value: featured.summary) {
+                        FeaturedSpotlight(item: featured)
+                    }
+                    .buttonStyle(.plain)
+                    .posterAppear()
+                }
                 ForEach(browseFeed.sections) { section in
                     FeedCarousel(section: section)
                 }
@@ -542,7 +610,7 @@ struct BrowseView: View {
                 emptyResults(message: "No people found for \u{201C}\(trimmedQuery)\u{201D}")
             }
         } else {
-            LazyVStack(spacing: 10) {
+            LazyVStack(spacing: 0) {
                 ForEach(peopleResults) { person in
                     NavigationLink(value: person) {
                         PersonRow(person: person)
@@ -558,7 +626,7 @@ struct BrowseView: View {
         VStack(spacing: 12) {
             ProgressView().tint(Theme.accent)
             Text("Loading movies…")
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(Theme.textSecondary)
                 .font(.footnote)
         }
         .frame(maxWidth: .infinity)
@@ -577,9 +645,9 @@ struct BrowseView: View {
         VStack(spacing: 12) {
             Image(systemName: "list.and.film")
                 .font(.system(size: 56))
-                .foregroundStyle(.white.opacity(0.3))
+                .foregroundStyle(Theme.textTertiary)
             Text(message)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
         }
@@ -650,12 +718,12 @@ private struct CategoryChip: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .background(
-                    Capsule().fill(isSelected ? Theme.accent : Color.white.opacity(0.08))
+                    Capsule().fill(isSelected ? Theme.accent : Theme.fill)
                 )
-                .foregroundStyle(isSelected ? .black : .white)
+                .foregroundStyle(isSelected ? Theme.onAccent : Theme.textPrimary)
                 .overlay(
                     Capsule().stroke(
-                        isSelected ? Color.clear : Color.white.opacity(0.15),
+                        isSelected ? Color.clear : Theme.divider,
                         lineWidth: 1
                     )
                 )
@@ -672,7 +740,7 @@ private struct FeedCarousel: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(section.title)
                 .font(.sectionTitle)
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.textPrimary)
                 .padding(.horizontal)
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -691,34 +759,119 @@ private struct FeedCarousel: View {
     }
 }
 
-/// A single poster in a feed carousel, with an optional anonymous friend-activity caption.
+/// A single poster in a feed carousel, with social friend-activity attribution.
 private struct FeedCard: View {
     let item: FeedItem
-    private let width: CGFloat = 120
+    private let width: CGFloat = 128
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 7) {
             MoviePosterCard(movie: item.summary)
-            if let caption = friendCaption {
-                Label(caption, systemImage: "person.2.fill")
-                    .labelStyle(.titleAndIcon)
+            FriendActivityBadge(saved: item.friendsSaved ?? 0, watched: item.friendsWatched ?? 0)
+        }
+        .frame(width: width)
+    }
+}
+
+/// Social attribution: an overlapping friend-avatar cluster plus "N saved · N watched".
+/// Renders nothing when no friends have engaged with the title.
+private struct FriendActivityBadge: View {
+    let saved: Int
+    let watched: Int
+
+    private var text: String? {
+        var parts: [String] = []
+        if saved > 0 { parts.append("\(saved) saved") }
+        if watched > 0 { parts.append("\(watched) watched") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+    private var dots: Int { min(max(saved, watched), 3) }
+
+    var body: some View {
+        if let text {
+            HStack(spacing: 6) {
+                HStack(spacing: -5) {
+                    ForEach(0..<dots, id: \.self) { _ in
+                        Circle()
+                            .fill(Theme.accentGradient)
+                            .frame(width: 15, height: 15)
+                            .overlay(
+                                Image(systemName: "person.fill")
+                                    .font(.system(size: 7, weight: .bold))
+                                    .foregroundStyle(Theme.onAccent)
+                            )
+                            .overlay(Circle().stroke(Theme.background, lineWidth: 1.5))
+                    }
+                }
+                Text(text)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(Theme.gold)
                     .lineLimit(1)
             }
         }
-        .frame(width: width)
     }
+}
 
-    private var friendCaption: String? {
-        var parts: [String] = []
-        if let saved = item.friendsSaved, saved > 0 {
-            parts.append("\(saved) saved")
+/// Edge-to-edge cinematic "hero" for the top of the Browse feed: a blurred poster
+/// backdrop with the sharp poster, title, and friend activity overlaid. No card chrome.
+private struct FeaturedSpotlight: View {
+    let item: FeedItem
+    private let height: CGFloat = 230
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            AsyncImage(url: item.summary.posterURL) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                Theme.surface
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .clipped()
+            .blur(radius: 26)
+            .clipped()   // clip the blur's bleed so it doesn't overlap neighbors' hit areas
+            .overlay(
+                LinearGradient(
+                    colors: [.black.opacity(0.15), .black.opacity(0.55), .black.opacity(0.9)],
+                    startPoint: .top, endPoint: .bottom
+                )
+            )
+
+            HStack(alignment: .bottom, spacing: 14) {
+                AsyncImage(url: item.summary.posterURL) { image in
+                    image.resizable().aspectRatio(2/3, contentMode: .fill)
+                } placeholder: {
+                    ZStack { Theme.surface; Image(systemName: "film").foregroundStyle(.white.opacity(0.4)) }
+                }
+                .frame(width: 92, height: 138)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .shadow(color: .black.opacity(0.5), radius: 8, y: 4)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("FEATURED")
+                        .font(.caption2.weight(.heavy))
+                        .tracking(2)
+                        .foregroundStyle(Theme.gold)
+                    Text(item.summary.title)
+                        .font(.title3.weight(.black))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                    if let year = item.summary.year, !year.isEmpty {
+                        Text(year).font(.caption).foregroundStyle(.white.opacity(0.8))
+                    }
+                    FriendActivityBadge(saved: item.friendsSaved ?? 0, watched: item.friendsWatched ?? 0)
+                        .padding(.top, 2)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(16)
         }
-        if let watched = item.friendsWatched, watched > 0 {
-            parts.append("\(watched) watched")
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        .frame(height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        // Constrain hit testing to exactly the card so blur bleed can't steal taps
+        // meant for the category chips above it.
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(.horizontal)
     }
 }
 
@@ -838,7 +991,6 @@ struct SavedView: View {
         #endif
         .toolbarBackground(Theme.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 HStack(spacing: 8) {
@@ -848,7 +1000,7 @@ struct SavedView: View {
                         .frame(height: 22)
                     Text("Saved")
                         .font(.sectionTitle)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.textPrimary)
                 }
             }
         }
@@ -874,7 +1026,7 @@ struct SavedView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Theme.accent)
                     .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(.white.opacity(0.08), in: Capsule())
+                    .background(Theme.fill, in: Capsule())
             }
             Spacer()
             if selectedTab == .saved {
@@ -883,9 +1035,9 @@ struct SavedView: View {
                 } label: {
                     Label(hideWatched ? "Unwatched" : "All", systemImage: hideWatched ? "eye.slash.fill" : "eye")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(hideWatched ? .black : .white.opacity(0.7))
+                        .foregroundStyle(hideWatched ? Theme.onAccent : Theme.textSecondary)
                         .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(hideWatched ? Theme.accent : .white.opacity(0.08), in: Capsule())
+                        .background(hideWatched ? Theme.accent : Theme.fill, in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -904,12 +1056,12 @@ struct SavedView: View {
                 .opacity(0.85)
             Text(selectedTab == .saved ? "Your list is empty" : "Nothing watched yet")
                 .font(.sectionTitle)
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.textPrimary)
             Text(selectedTab == .saved
                  ? "Tap the bookmark on a movie to save it here."
                  : "Mark a movie as watched to track what you've seen.")
                 .font(.footnote)
-                .foregroundStyle(.white.opacity(0.55))
+                .foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 40)
         }
@@ -1018,16 +1170,19 @@ struct PremiumUpsell: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Image(systemName: isGuest ? "lock.circle.fill" : "star.circle.fill")
-                .font(.system(size: 64))
-                .foregroundStyle(Theme.gold)
+            Image(systemName: isGuest ? "lock.fill" : "star.fill")
+                .font(.system(size: 34))
+                .foregroundStyle(Theme.accentGradient)
+                .frame(width: 84, height: 84)
+                .background(Theme.accent.opacity(0.12), in: Circle())
+                .overlay(Circle().stroke(Theme.accent.opacity(0.3), lineWidth: 1))
             Text(title)
                 .font(.sectionTitle)
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.textPrimary)
                 .multilineTextAlignment(.center)
             Text(message)
                 .font(.footnote)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
 
@@ -1041,14 +1196,14 @@ struct PremiumUpsell: View {
                 Text(isGuest ? "Sign In or Create Account" : "Start Premium")
                     .font(.headline)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
+                    .padding(.vertical, 14)
                     .background(
-                        LinearGradient(colors: [Theme.gold, Theme.goldSoft],
-                                       startPoint: .leading, endPoint: .trailing),
-                        in: RoundedRectangle(cornerRadius: 12)
+                        Theme.accentGradient,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                     )
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Theme.onAccent)
             }
+            .buttonStyle(PressableButtonStyle())
             .padding(.horizontal, 32)
             .padding(.top, 8)
         }
@@ -1081,28 +1236,28 @@ struct MoviePosterCard: View {
                         Theme.surface
                         Image(systemName: "film")
                             .font(.title)
-                            .foregroundStyle(.white.opacity(0.4))
+                            .foregroundStyle(Theme.textTertiary)
                     }.aspectRatio(2/3, contentMode: .fill)
                 case .empty:
                     ZStack {
                         Theme.surface
-                        ProgressView().tint(.white.opacity(0.5))
+                        ProgressView().tint(Theme.textSecondary)
                     }.aspectRatio(2/3, contentMode: .fill)
                 @unknown default:
                     Theme.surface.aspectRatio(2/3, contentMode: .fill)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(.white.opacity(0.06), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Theme.divider, lineWidth: 1)
             )
-            .shadow(color: .black.opacity(0.4), radius: 6, y: 3)
+            .shadow(color: .black.opacity(0.22), radius: 5, y: 3)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(movie.title)
                     .font(.footnote.weight(.bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.textPrimary)
                     .lineLimit(2)
                 if let year = movie.year, !year.isEmpty {
                     Text(year)

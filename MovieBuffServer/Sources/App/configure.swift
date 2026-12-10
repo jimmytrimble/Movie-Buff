@@ -32,6 +32,7 @@ public func configure(_ app: Application) async throws {
     app.migrations.add(CreateUserSafety())
     app.migrations.add(AddUserTierOverride())
     app.migrations.add(RedesignWatchPartyGroup())
+    app.migrations.add(AddUserName())
 
     // Always run pending migrations at boot. Fluent tracks which ones have already run,
     // so re-applying is a no-op — safe in production and lets Render deploys migrate

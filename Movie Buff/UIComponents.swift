@@ -3,6 +3,177 @@ import SwiftUI
 import UIKit
 #endif
 
+// MARK: - Design system
+
+extension Theme {
+    enum Metrics {
+        static let card: CGFloat = 14
+        static let control: CGFloat = 12
+    }
+}
+
+/// User-selectable appearance. Persisted via `@AppStorage("appThemeMode")` and applied
+/// at the app root with `.preferredColorScheme`. `system` follows the device setting.
+enum AppThemeMode: String, CaseIterable, Identifiable {
+    case system, light, dark
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .system: return "System"
+        case .light:  return "Light"
+        case .dark:   return "Dark"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .system: return "circle.lefthalf.filled"
+        case .light:  return "sun.max.fill"
+        case .dark:   return "moon.fill"
+        }
+    }
+
+    /// `nil` for `system` so SwiftUI defers to the device appearance.
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light:  return .light
+        case .dark:   return .dark
+        }
+    }
+}
+
+/// Shared storage key + resolver for the selected appearance.
+extension AppThemeMode {
+    static let storageKey = "appThemeMode"
+    static func current(_ raw: String) -> AppThemeMode { AppThemeMode(rawValue: raw) ?? .system }
+}
+
+/// Card container: surface fill, hairline border, and a soft lift shadow. The caller
+/// supplies internal padding. Uses continuous (squircle) corners for a softer feel.
+struct CardStyle: ViewModifier {
+    var cornerRadius: CGFloat = Theme.Metrics.card
+    var fill: Color = Theme.surface
+    var highlighted: Bool = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(fill, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(highlighted ? Theme.accent.opacity(0.45) : Theme.hairline,
+                            lineWidth: highlighted ? 1.5 : 1)
+            )
+            .shadow(color: .black.opacity(0.22), radius: 7, y: 3)
+    }
+}
+
+extension View {
+    /// Standard elevated card surface (fill + hairline + soft shadow).
+    func cardStyle(
+        cornerRadius: CGFloat = Theme.Metrics.card,
+        fill: Color = Theme.surface,
+        highlighted: Bool = false
+    ) -> some View {
+        modifier(CardStyle(cornerRadius: cornerRadius, fill: fill, highlighted: highlighted))
+    }
+
+    /// Gold capsule styling for a primary call-to-action label.
+    func goldCapsule(horizontal: CGFloat = 16, vertical: CGFloat = 9) -> some View {
+        self
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Theme.onAccent)
+            .padding(.horizontal, horizontal)
+            .padding(.vertical, vertical)
+            .background(Theme.accentGradient, in: Capsule())
+    }
+}
+
+extension View {
+    /// A flat, full-width list row (no card) for the social/no-cards list style:
+    /// vertical padding plus a leading-inset hairline underneath. Pair with a
+    /// `VStack(spacing: 0)` so the dividers form a continuous list.
+    func flatListRow(inset: CGFloat = 52, showsDivider: Bool = true) -> some View {
+        self
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+            .overlay(alignment: .bottom) {
+                if showsDivider {
+                    Rectangle()
+                        .fill(Theme.divider)
+                        .frame(height: 0.5)
+                        .padding(.leading, inset)
+                }
+            }
+    }
+}
+
+/// Standard section header: bold title + optional count pill + optional trailing control.
+struct SectionHeader<Trailing: View>: View {
+    let title: String
+    var count: Int? = nil
+    @ViewBuilder var trailing: Trailing
+
+    init(_ title: String, count: Int? = nil, @ViewBuilder trailing: () -> Trailing = { EmptyView() }) {
+        self.title = title
+        self.count = count
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.sectionTitle)
+                .foregroundStyle(Theme.textPrimary)
+            if let count {
+                Text("\(count)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.textSecondary)
+                    .padding(.horizontal, 8).padding(.vertical, 2)
+                    .background(Theme.fill, in: Capsule())
+                    .contentTransition(.numericText())
+            }
+            Spacer(minLength: 0)
+            trailing
+        }
+    }
+}
+
+/// A circular avatar showing a member's initials on the gold gradient. Shared across
+/// Friends, Watch Party, and profile surfaces so initials look identical everywhere.
+struct InitialAvatar: View {
+    let label: String
+    var size: CGFloat = 40
+    /// Single first initial (true) vs. up to two initials from the first two words.
+    var singleInitial: Bool = false
+    /// A surface-colored ring, used when avatars overlap in a cluster.
+    var ring: Bool = false
+
+    private var initials: String {
+        let words = label.split(separator: " ")
+        guard let first = words.first, let a = first.first else { return "?" }
+        if !singleInitial, words.count > 1, let b = words[1].first {
+            return String([a, b]).uppercased()
+        }
+        return String(a).uppercased()
+    }
+
+    var body: some View {
+        Circle()
+            .fill(Theme.accentGradient)
+            .frame(width: size, height: size)
+            .overlay(
+                Text(initials)
+                    .font(.system(size: size * 0.4, weight: .black))
+                    .foregroundStyle(Theme.onAccent)
+            )
+            .overlay(ring ? Circle().stroke(Theme.surface, lineWidth: 2) : nil)
+    }
+}
+
 // MARK: - Haptics
 
 /// Thin wrapper so feedback is one call site and compiles cleanly on non-iOS.
@@ -152,16 +323,16 @@ struct RetryErrorView: View {
         VStack(spacing: 14) {
             Image(systemName: "wifi.exclamationmark")
                 .font(.system(size: 46))
-                .foregroundStyle(.white.opacity(0.4))
+                .foregroundStyle(Theme.textTertiary)
             Text(message)
                 .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 40)
             Button(action: retry) {
                 Label("Try Again", systemImage: "arrow.clockwise")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 10)
                     .background(Theme.accent, in: Capsule())
@@ -185,20 +356,20 @@ struct EmptyStateView: View {
         VStack(spacing: 14) {
             Image(systemName: icon)
                 .font(.system(size: 54))
-                .foregroundStyle(.white.opacity(0.3))
+                .foregroundStyle(Theme.textTertiary)
             Text(title)
                 .font(.sectionTitle)
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.textPrimary)
             Text(message)
                 .font(.footnote)
-                .foregroundStyle(.white.opacity(0.55))
+                .foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 40)
             if let actionTitle, let action {
                 Button(action: action) {
                     Text(actionTitle)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(Theme.onAccent)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 10)
                         .background(Theme.accent, in: Capsule())

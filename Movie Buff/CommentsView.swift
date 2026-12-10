@@ -45,16 +45,15 @@ struct CommentsView: View {
             #endif
             .toolbarBackground(Theme.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 2) {
                         Text("Comments")
                             .font(.sectionTitle)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.textPrimary)
                         Text(movieTitle)
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Theme.textSecondary)
                             .lineLimit(1)
                     }
                 }
@@ -123,7 +122,7 @@ struct CommentsView: View {
             emptyState
         } else {
             ScrollView {
-                LazyVStack(spacing: 12) {
+                LazyVStack(spacing: 0) {
                     ForEach(comments) { comment in
                         commentThread(for: comment)
                             .task {
@@ -144,7 +143,7 @@ struct CommentsView: View {
     }
 
     private func commentThread(for comment: CommentDTO) -> some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 0) {
             CommentRow(
                 comment: comment,
                 isReply: false,
@@ -168,7 +167,7 @@ struct CommentsView: View {
         let replies = expandedReplies[parent.id]
 
         if let replies {
-            VStack(spacing: 8) {
+            VStack(spacing: 0) {
                 ForEach(replies) { reply in
                     CommentRow(
                         comment: reply,
@@ -186,7 +185,7 @@ struct CommentsView: View {
                 } label: {
                     Text("Hide replies")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Theme.textSecondary)
                 }
                 .buttonStyle(.plain)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -230,15 +229,15 @@ struct CommentsView: View {
             Image(systemName: "arrowshape.turn.up.left.fill")
                 .font(.caption).foregroundStyle(Theme.gold)
             Text("Replying to ")
-                .font(.caption).foregroundStyle(.white.opacity(0.6)) +
+                .font(.caption).foregroundStyle(Theme.textSecondary) +
             Text(target.author.displayName ?? target.author.email)
-                .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                .font(.caption.weight(.semibold)).foregroundStyle(Theme.textPrimary)
             Spacer()
             Button {
                 replyingTo = nil
             } label: {
                 Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Theme.textSecondary)
             }
             .buttonStyle(.plain)
         }
@@ -259,8 +258,8 @@ struct CommentsView: View {
                     #endif
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 20))
-                    .foregroundStyle(.white)
+                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: 20))
+                    .foregroundStyle(Theme.textPrimary)
                     .focused($isInputFocused)
 
                 Button {
@@ -475,7 +474,7 @@ private struct CommentRow: View {
     private var authorName: String {
         if comment.isMine { return "You" }
         if let name = comment.author.displayName, !name.isEmpty { return name }
-        return comment.author.email
+        return "Movie Buff user"
     }
 
     private var relativeTime: String {
@@ -496,12 +495,12 @@ private struct CommentRow: View {
                     if !relativeTime.isEmpty {
                         Text(relativeTime)
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Theme.textSecondary)
                     }
                     if comment.isSpoiler {
                         Text("SPOILER")
                             .font(.caption2.weight(.heavy))
-                            .foregroundStyle(.black)
+                            .foregroundStyle(Theme.onAccent)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Theme.accent, in: Capsule())
@@ -515,14 +514,14 @@ private struct CommentRow: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis")
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Theme.textSecondary)
                             .padding(.horizontal, 6)
                     }
                 }
                 ZStack {
                     Text(comment.content)
                         .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.9))
+                        .foregroundStyle(Theme.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                         .blur(radius: shouldObscure ? 6 : 0)
                         .opacity(shouldObscure ? 0.35 : 1)
@@ -533,7 +532,7 @@ private struct CommentRow: View {
                                 Text("Spoiler — tap to reveal")
                             }
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(.black)
+                            .foregroundStyle(Theme.onAccent)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
                             .background(Theme.accent, in: Capsule())
@@ -548,11 +547,11 @@ private struct CommentRow: View {
                     Button(action: onLike) {
                         HStack(spacing: 4) {
                             Image(systemName: comment.isLiked ? "heart.fill" : "heart")
-                                .foregroundStyle(comment.isLiked ? Color.red : .white.opacity(0.6))
+                                .foregroundStyle(comment.isLiked ? Color.red : Theme.textSecondary)
                             if comment.likeCount > 0 {
                                 Text("\(comment.likeCount)")
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white.opacity(0.8))
+                                    .foregroundStyle(Theme.textPrimary)
                             }
                         }
                     }
@@ -565,7 +564,7 @@ private struct CommentRow: View {
                                 Text("Reply")
                             }
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Theme.textSecondary)
                         }
                         .buttonStyle(.plain)
                     }
@@ -573,8 +572,7 @@ private struct CommentRow: View {
                 }
             }
         }
-        .padding(12)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+        .flatListRow(inset: 46)
         .padding(.leading, isReply ? 32 : 0)
     }
 
@@ -586,14 +584,14 @@ private struct CommentRow: View {
             .overlay(
                 Text(initials)
                     .font(.caption.weight(.black))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Theme.onAccent)
             )
     }
 
     private var initials: String {
         let source = comment.author.displayName?.isEmpty == false
             ? comment.author.displayName!
-            : comment.author.email
+            : "?"
         let parts = source.split(separator: " ")
         if let first = parts.first, let ch = first.first {
             if parts.count > 1, let second = parts[1].first {
@@ -628,17 +626,17 @@ private struct ReportSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Why are you reporting this comment?")
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.textPrimary)
                         .padding(.horizontal)
 
                     Text("\u{201C}\(comment.content)\u{201D}")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Theme.textSecondary)
                         .padding(.horizontal)
                         .lineLimit(2)
 
                     ScrollView {
-                        VStack(spacing: 8) {
+                        VStack(spacing: 0) {
                             ForEach(reasons, id: \.self) { reason in
                                 Button {
                                     onSubmit(reason)
@@ -646,14 +644,13 @@ private struct ReportSheet: View {
                                 } label: {
                                     HStack {
                                         Text(reason)
-                                            .foregroundStyle(.white)
+                                            .foregroundStyle(Theme.textPrimary)
                                             .font(.subheadline)
                                         Spacer()
                                         Image(systemName: "chevron.right")
-                                            .foregroundStyle(.white.opacity(0.35))
+                                            .foregroundStyle(Theme.textTertiary)
                                     }
-                                    .padding(14)
-                                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
+                                    .flatListRow(inset: 0)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -669,11 +666,10 @@ private struct ReportSheet: View {
             #endif
             .toolbarBackground(Theme.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Theme.textSecondary)
                 }
             }
         }

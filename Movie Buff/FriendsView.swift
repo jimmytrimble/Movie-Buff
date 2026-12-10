@@ -156,7 +156,7 @@ struct FriendsView: View {
 
                     if !notifications.watchParties.isEmpty, let uid = auth.user?.id {
                         section(title: "Watch Parties", count: notifications.watchParties.count) {
-                            VStack(spacing: 10) {
+                            VStack(spacing: 0) {
                                 ForEach(notifications.watchParties) { party in
                                     watchPartyRow(party, uid: uid)
                                 }
@@ -166,7 +166,7 @@ struct FriendsView: View {
 
                     if !incoming.isEmpty {
                         section(title: "Requests", count: incoming.count) {
-                            VStack(spacing: 10) {
+                            VStack(spacing: 0) {
                                 ForEach(incoming) { friend in
                                     IncomingRequestRow(
                                         friend: friend,
@@ -180,7 +180,7 @@ struct FriendsView: View {
 
                     if !accepted.isEmpty {
                         section(title: "Friends", count: accepted.count) {
-                            VStack(spacing: 10) {
+                            VStack(spacing: 0) {
                                 ForEach(accepted) { friend in
                                     SwipeActionContainer(
                                         actionLabel: "Remove",
@@ -200,7 +200,7 @@ struct FriendsView: View {
 
                     if !outgoing.isEmpty {
                         section(title: "Sent", count: outgoing.count) {
-                            VStack(spacing: 10) {
+                            VStack(spacing: 0) {
                                 ForEach(outgoing) { friend in
                                     SentRequestRow(
                                         friend: friend,
@@ -226,7 +226,6 @@ struct FriendsView: View {
         #endif
         .toolbarBackground(Theme.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 HStack(spacing: 8) {
@@ -236,7 +235,7 @@ struct FriendsView: View {
                         .frame(height: 22)
                     Text("Friends")
                         .font(.sectionTitle)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.textPrimary)
                 }
             }
             if auth.isPremium {
@@ -253,7 +252,7 @@ struct FriendsView: View {
                             if messagesUnread > 0 {
                                 Text("\(messagesUnread)")
                                     .font(.caption2.weight(.bold))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Theme.textPrimary)
                                     .contentTransition(.numericText())
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 2)
@@ -278,7 +277,7 @@ struct FriendsView: View {
                         if notifications.totalNotificationCount > 0 {
                             Text("\(notifications.totalNotificationCount)")
                                 .font(.caption2.weight(.bold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Theme.textPrimary)
                                 .contentTransition(.numericText())
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 2)
@@ -363,22 +362,22 @@ struct FriendsView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.textPrimary)
                 Text(subtitle)
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.65))
+                    .foregroundStyle(Theme.textSecondary)
             }
             Spacer()
             Button(actionLabel, action: action)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.black)
+                .foregroundStyle(Theme.onAccent)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .background(Theme.accent, in: Capsule())
                 .buttonStyle(.plain)
         }
         .padding(12)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+        .cardStyle()
         .overlay(
             RoundedRectangle(cornerRadius: 12)
                 .stroke(Theme.accent.opacity(0.35), lineWidth: 1)
@@ -390,49 +389,48 @@ struct FriendsView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Find Friends")
                 .font(.sectionTitle)
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.textPrimary)
 
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Theme.textSecondary)
                 TextField("", text: $searchQuery,
-                          prompt: Text("Search by name or email").foregroundColor(.gray))
-                    .textContentType(.emailAddress)
+                          prompt: Text("Search by name").foregroundColor(.gray))
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     #endif
                     .autocorrectionDisabled()
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.textPrimary)
                 if isSearching {
-                    ProgressView().tint(.white.opacity(0.6)).scaleEffect(0.7)
+                    ProgressView().tint(Theme.textSecondary).scaleEffect(0.7)
                 } else if !searchQuery.isEmpty {
                     Button {
                         searchQuery = ""
                         searchResults = []
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.white.opacity(0.4))
+                            .foregroundStyle(Theme.textTertiary)
                     }
                     .buttonStyle(.plain)
                 }
             }
             .padding(12)
-            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10))
 
             if trimmedQuery.count == 1 {
                 Text("Type at least 2 characters to search.")
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Theme.textSecondary)
                     .padding(.leading, 4)
             } else if !trimmedQuery.isEmpty && searchResults.isEmpty && !isSearching {
                 Text("No users found.")
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Theme.textSecondary)
                     .padding(.leading, 4)
             }
 
             if !searchResults.isEmpty {
-                VStack(spacing: 8) {
+                VStack(spacing: 0) {
                     ForEach(searchResults) { user in
                         UserSearchRow(user: user) {
                             await addFriend(user)
@@ -452,10 +450,10 @@ struct FriendsView: View {
                 .opacity(0.85)
             Text("No friends yet")
                 .font(.sectionTitle)
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.textPrimary)
             Text("Send a request by email to get started.")
                 .font(.footnote)
-                .foregroundStyle(.white.opacity(0.55))
+                .foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
@@ -469,18 +467,7 @@ struct FriendsView: View {
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(title)
-                    .font(.sectionTitle)
-                    .foregroundStyle(.white)
-                Text("\(count)")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.6))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2)
-                    .background(.white.opacity(0.08), in: Capsule())
-                Spacer()
-            }
+            SectionHeader(title, count: count)
             content()
         }
     }
@@ -583,11 +570,11 @@ private struct UserSearchRow: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(displayLabel)
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
-                        if let name = user.displayName, !name.isEmpty, name != user.email {
-                            Text(user.email)
+                            .foregroundStyle(Theme.textPrimary)
+                        if let realName = user.name, !realName.isEmpty {
+                            Text(realName)
                                 .font(.caption)
-                                .foregroundStyle(.white.opacity(0.5))
+                                .foregroundStyle(Theme.textSecondary)
                         }
                     }
                     Spacer()
@@ -609,7 +596,7 @@ private struct UserSearchRow: View {
                     Label("Add", systemImage: "person.badge.plus")
                         .labelStyle(.titleAndIcon)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(Theme.onAccent)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                 }
@@ -618,8 +605,7 @@ private struct UserSearchRow: View {
             .buttonStyle(.plain)
             .disabled(isAdding)
         }
-        .padding(10)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+        .flatListRow()
     }
 }
 
@@ -634,35 +620,36 @@ private struct IncomingRequestRow: View {
         HStack(spacing: 12) {
             AvatarView(label: friend.displayLabel)
             VStack(alignment: .leading, spacing: 2) {
-                Text(friend.displayLabel).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                Text(friend.user.email).font(.caption).foregroundStyle(.white.opacity(0.5))
+                Text(friend.displayLabel).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
+                if let realName = friend.user.name, !realName.isEmpty {
+                    Text(realName).font(.caption).foregroundStyle(Theme.textSecondary)
+                }
             }
             Spacer()
             if isBusy {
-                ProgressView().tint(.white.opacity(0.6))
+                ProgressView().tint(Theme.textSecondary)
             } else {
                 Button {
                     Task { isBusy = true; await onDecline(); isBusy = false }
                 } label: {
                     Image(systemName: "xmark")
-                        .foregroundStyle(.white.opacity(0.8))
+                        .foregroundStyle(Theme.textPrimary)
                         .padding(8)
-                        .background(.white.opacity(0.1), in: Circle())
+                        .background(Theme.fill, in: Circle())
                 }
                 .buttonStyle(.plain)
                 Button {
                     Task { isBusy = true; await onAccept(); isBusy = false }
                 } label: {
                     Image(systemName: "checkmark")
-                        .foregroundStyle(.black)
+                        .foregroundStyle(Theme.onAccent)
                         .padding(8)
                         .background(Theme.accent, in: Circle())
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(12)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+        .flatListRow()
     }
 }
 
@@ -673,16 +660,17 @@ private struct FriendRow: View {
         HStack(spacing: 12) {
             AvatarView(label: friend.displayLabel)
             VStack(alignment: .leading, spacing: 2) {
-                Text(friend.displayLabel).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                Text(friend.user.email).font(.caption).foregroundStyle(.white.opacity(0.5))
+                Text(friend.displayLabel).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
+                if let realName = friend.user.name, !realName.isEmpty {
+                    Text(realName).font(.caption).foregroundStyle(Theme.textSecondary)
+                }
             }
             Spacer()
             Image(systemName: "chevron.right")
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.4))
+                .foregroundStyle(Theme.textTertiary)
         }
-        .padding(12)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+        .flatListRow()
     }
 }
 
@@ -696,56 +684,33 @@ private struct SentRequestRow: View {
         HStack(spacing: 12) {
             AvatarView(label: friend.displayLabel)
             VStack(alignment: .leading, spacing: 2) {
-                Text(friend.displayLabel).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                Text(friend.displayLabel).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
                 Text("Pending").font(.caption).foregroundStyle(.yellow.opacity(0.8))
             }
             Spacer()
             if isBusy {
-                ProgressView().tint(.white.opacity(0.6))
+                ProgressView().tint(Theme.textSecondary)
             } else {
                 Button {
                     Task { isBusy = true; await onCancel(); isBusy = false }
                 } label: {
                     Text("Cancel")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.8))
+                        .foregroundStyle(Theme.textPrimary)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .background(.white.opacity(0.1), in: Capsule())
+                        .background(Theme.fill, in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(12)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+        .flatListRow()
     }
 }
 
 private struct AvatarView: View {
     let label: String
-
-    private var initials: String {
-        let words = label.split(separator: " ")
-        if let first = words.first, let firstChar = first.first {
-            if words.count > 1, let secondChar = words[1].first {
-                return String([firstChar, secondChar]).uppercased()
-            }
-            return String(firstChar).uppercased()
-        }
-        return "?"
-    }
-
-    var body: some View {
-        Circle()
-            .fill(LinearGradient(colors: [Theme.gold, Theme.goldSoft],
-                                 startPoint: .topLeading, endPoint: .bottomTrailing))
-            .frame(width: 40, height: 40)
-            .overlay(
-                Text(initials)
-                    .font(.subheadline.weight(.black))
-                    .foregroundStyle(.black)
-            )
-    }
+    var body: some View { InitialAvatar(label: label, size: 40) }
 }
 
 struct FriendMoviesView: View {
@@ -798,7 +763,6 @@ struct FriendMoviesView: View {
         #endif
         .toolbarBackground(Theme.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Button {
@@ -885,7 +849,6 @@ struct NotificationsInboxView: View {
             #endif
             .toolbarBackground(Theme.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }
@@ -911,12 +874,12 @@ struct NotificationsInboxView: View {
         VStack(spacing: 12) {
             Image(systemName: "bell.slash")
                 .font(.system(size: 60))
-                .foregroundStyle(.white.opacity(0.3))
+                .foregroundStyle(Theme.textTertiary)
             Text("You're all caught up")
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(Theme.textSecondary)
             Text("Friend requests, watch party invites, and movies shared with you will show up here.")
                 .font(.footnote)
-                .foregroundStyle(.white.opacity(0.4))
+                .foregroundStyle(Theme.textTertiary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 40)
         }
@@ -926,15 +889,7 @@ struct NotificationsInboxView: View {
 
     @ViewBuilder
     private func sectionHeader(_ title: String, count: Int) -> some View {
-        HStack {
-            Text(title).font(.sectionTitle).foregroundStyle(.white)
-            Text("\(count)")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.6))
-                .padding(.horizontal, 8).padding(.vertical, 2)
-                .background(.white.opacity(0.08), in: Capsule())
-            Spacer()
-        }
+        SectionHeader(title, count: count)
     }
 
     private var requestsSection: some View {
@@ -1016,7 +971,7 @@ private struct ShareRow: View {
                 default:
                     ZStack {
                         Theme.surface
-                        Image(systemName: "film").foregroundStyle(.white.opacity(0.4))
+                        Image(systemName: "film").foregroundStyle(Theme.textTertiary)
                     }
                 }
             }
@@ -1028,33 +983,26 @@ private struct ShareRow: View {
                     if !share.isRead {
                         Circle().fill(Theme.accent).frame(width: 7, height: 7)
                     }
-                    Text("\(fromLabel) shared").font(.caption).foregroundStyle(.white.opacity(0.6))
+                    Text("\(fromLabel) shared").font(.caption).foregroundStyle(Theme.textSecondary)
                 }
                 Text(share.title)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
                 if let message = share.message, !message.isEmpty {
                     Text("\u{201C}\(message)\u{201D}")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Theme.textSecondary)
                         .lineLimit(2)
                 }
             }
             Spacer()
             Image(systemName: "chevron.right")
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.35))
+                .foregroundStyle(Theme.textTertiary)
         }
-        .padding(10)
-        .background(
-            (share.isRead ? Theme.surface : Theme.surface.opacity(0.9)),
-            in: RoundedRectangle(cornerRadius: 12)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(share.isRead ? Color.clear : Theme.accent.opacity(0.5), lineWidth: 1)
-        )
+        .padding(12)
+        .cardStyle(highlighted: !share.isRead)
     }
 }
 
@@ -1087,7 +1035,7 @@ struct ShareMovieSheet: View {
                     VStack(alignment: .leading, spacing: 20) {
                         Text("Send \u{201C}\(title)\u{201D} to a friend:")
                             .font(.subheadline)
-                            .foregroundStyle(.white.opacity(0.7))
+                            .foregroundStyle(Theme.textSecondary)
                             .padding(.horizontal)
 
                         if acceptedFriends.isEmpty {
@@ -1104,14 +1052,14 @@ struct ShareMovieSheet: View {
                                     } label: {
                                         HStack {
                                             Text(friend.displayLabel)
-                                                .foregroundStyle(.white)
+                                                .foregroundStyle(Theme.textPrimary)
                                             Spacer()
                                             if selectedFriend == friend {
                                                 Image(systemName: "checkmark.circle.fill")
                                                     .foregroundStyle(Theme.accent)
                                             } else {
                                                 Image(systemName: "circle")
-                                                    .foregroundStyle(.white.opacity(0.3))
+                                                    .foregroundStyle(Theme.textTertiary)
                                             }
                                         }
                                         .padding(12)
@@ -1128,14 +1076,14 @@ struct ShareMovieSheet: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("Message (optional)")
                                     .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.6))
+                                    .foregroundStyle(Theme.textSecondary)
                                 TextField("", text: $message,
                                           prompt: Text("You should watch this!").foregroundColor(.gray),
                                           axis: .vertical)
                                     .lineLimit(3, reservesSpace: true)
                                     .padding(12)
                                     .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Theme.textPrimary)
                             }
                             .padding(.horizontal)
                         }
@@ -1156,11 +1104,10 @@ struct ShareMovieSheet: View {
             #endif
             .toolbarBackground(Theme.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Theme.textSecondary)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {

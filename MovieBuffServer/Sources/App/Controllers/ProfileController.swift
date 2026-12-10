@@ -40,6 +40,13 @@ struct ProfileController: RouteCollection {
             }
             user.bio = trimmed.isEmpty ? nil : trimmed
         }
+        if let name = body.name {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.count <= 50 else {
+                throw Abort(.badRequest, reason: "Name must be 50 characters or fewer")
+            }
+            user.name = trimmed.isEmpty ? nil : trimmed
+        }
         if let isPublic = body.isPublic {
             user.isPublic = isPublic
         }
@@ -99,7 +106,10 @@ struct ProfileController: RouteCollection {
         // Only public profiles are discoverable; never surface the caller.
         let matches = try await User.query(on: req.db)
             .filter(\.$isPublic == true)
-            .filter(\.$displayName ~~ query)
+            .group(.or) { group in
+                group.filter(\.$displayName ~~ query)
+                group.filter(\.$name ~~ query)
+            }
             .limit(25)
             .all()
 

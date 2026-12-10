@@ -4,6 +4,8 @@ struct RegisterRequest: Content {
     let email: String
     let password: String
     let displayName: String
+    /// Optional real name chosen at sign-up.
+    let name: String?
 }
 
 extension RegisterRequest: Validatable {
@@ -11,6 +13,7 @@ extension RegisterRequest: Validatable {
         validations.add("email", as: String.self, is: .email)
         validations.add("password", as: String.self, is: .count(8...))
         validations.add("displayName", as: String.self, is: .count(1...50))
+        validations.add("name", as: String?.self, is: .nil || .count(1...50), required: false)
     }
 }
 
@@ -23,6 +26,7 @@ struct UserDTO: Content {
     let id: UUID
     let email: String
     let displayName: String
+    let name: String?
     let isPremium: Bool
     let subscriptionExpiresAt: Date?
     let subscriptionProvider: String?
@@ -40,6 +44,7 @@ struct UserDTO: Content {
         self.id = try user.requireID()
         self.email = user.email
         self.displayName = user.displayName
+        self.name = user.name
         self.isPremium = user.isPremium
         self.subscriptionExpiresAt = user.subscriptionExpiresAt
         self.subscriptionProvider = user.subscriptionProvider

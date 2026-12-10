@@ -4,6 +4,7 @@ struct User: Codable, Identifiable, Hashable {
     let id: UUID?
     let email: String
     let displayName: String?
+    var name: String?
     let isPremium: Bool?
     let subscriptionExpiresAt: Date?
     let subscriptionProvider: String?
@@ -37,6 +38,7 @@ struct RegisterRequest: Codable {
     let email: String
     let password: String
     let displayName: String
+    let name: String?
 }
 
 struct AuthResponse: Codable {
@@ -79,6 +81,7 @@ struct UserDTO: Codable, Identifiable, Hashable {
     let id: UUID
     let email: String
     let displayName: String?
+    let name: String?
     var bio: String?
     var isPublic: Bool?
     var avatarBase64: String?
@@ -594,6 +597,7 @@ struct ProfileRatingDTO: Codable, Identifiable, Hashable {
 
 struct UpdateProfileInfoRequest: Codable {
     let bio: String?
+    let name: String?
     let isPublic: Bool?
     let savedVisibility: String?
     let commentsVisibility: String?

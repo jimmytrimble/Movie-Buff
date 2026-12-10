@@ -8,7 +8,7 @@ struct MovieBuffTitle: View {
     var body: some View {
         Text("Movie Buff")
             .font(.system(size: fontSize, weight: .black, design: .serif))
-            .foregroundStyle(.white)
+            .foregroundStyle(Theme.textPrimary)
             .tracking(0.5)
             .lineLimit(1)
             .minimumScaleFactor(0.5)
@@ -29,6 +29,7 @@ struct AuthView: View {
     @State private var loginIdentifier = ""
     @State private var email = ""
     @State private var displayName = ""
+    @State private var name = ""
     @State private var password = ""
     @State private var confirmPassword = ""
     @State private var showingResetSheet = false
@@ -126,7 +127,7 @@ struct AuthView: View {
                     .foregroundStyle(Theme.gold)
                 Text(isRegistering ? "Create your account" : "Sign in to continue")
                     .font(.title3.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.textPrimary)
             }
         }
         .frame(maxWidth: .infinity)
@@ -146,13 +147,20 @@ struct AuthView: View {
                         #endif
                         .autocorrectionDisabled()
                 }
-                inputRow(icon: "person.fill") {
+                inputRow(icon: "at") {
                     TextField("", text: $displayName, prompt: fieldPrompt("Display name"))
                         .textContentType(.username)
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
                         #endif
                         .autocorrectionDisabled()
+                }
+                inputRow(icon: "person.fill") {
+                    TextField("", text: $name, prompt: fieldPrompt("Name (optional)"))
+                        .textContentType(.name)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.words)
+                        #endif
                 }
             } else {
                 inputRow(icon: "person.fill") {
@@ -204,7 +212,7 @@ struct AuthView: View {
                                startPoint: .leading, endPoint: .trailing),
                 in: Capsule()
             )
-            .foregroundStyle(.black)
+            .foregroundStyle(Theme.onAccent)
             .opacity(canSubmit ? 1 : 0.45)
         }
         .disabled(!canSubmit || auth.isLoading)
@@ -225,7 +233,7 @@ struct AuthView: View {
             if !isRegistering {
                 Button("Forgot password?") { showingResetSheet = true }
                     .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(Theme.textSecondary)
             }
         }
     }
@@ -233,9 +241,9 @@ struct AuthView: View {
     private var guestSection: some View {
         VStack(spacing: 16) {
             HStack(spacing: 12) {
-                Rectangle().fill(.white.opacity(0.12)).frame(height: 1)
-                Text("or").font(.caption).foregroundStyle(.white.opacity(0.45))
-                Rectangle().fill(.white.opacity(0.12)).frame(height: 1)
+                Rectangle().fill(Theme.fill).frame(height: 1)
+                Text("or").font(.caption).foregroundStyle(Theme.textTertiary)
+                Rectangle().fill(Theme.fill).frame(height: 1)
             }
 
             Button {
@@ -243,12 +251,12 @@ struct AuthView: View {
             } label: {
                 Text("Continue as Guest")
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.textPrimary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 16)
-                    .background(.white.opacity(0.06), in: Capsule())
+                    .background(Theme.fill, in: Capsule())
                     .overlay(
-                        Capsule().stroke(.white.opacity(0.18), lineWidth: 1)
+                        Capsule().stroke(Theme.divider, lineWidth: 1)
                     )
             }
         }
@@ -258,10 +266,10 @@ struct AuthView: View {
     private var legalFooter: some View {
         VStack(spacing: 2) {
             Text("By continuing you agree to our")
-                .foregroundStyle(.white.opacity(0.45))
+                .foregroundStyle(Theme.textTertiary)
             HStack(spacing: 4) {
                 Link("Terms of Use", destination: Config.termsOfUseURL)
-                Text("and").foregroundStyle(.white.opacity(0.45))
+                Text("and").foregroundStyle(Theme.textTertiary)
                 Link("Privacy Policy", destination: Config.privacyPolicyURL)
             }
             .foregroundStyle(Theme.gold)
@@ -285,12 +293,12 @@ struct AuthView: View {
                 .foregroundStyle(Theme.gold.opacity(0.85))
                 .frame(width: 22)
             field()
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.textPrimary)
                 .tint(Theme.gold)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 15)
-        .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 14))
         .overlay(
             RoundedRectangle(cornerRadius: 14)
                 .stroke(error ? Color.red.opacity(0.7) : Color.white.opacity(0.12), lineWidth: 1)
@@ -298,7 +306,7 @@ struct AuthView: View {
     }
 
     private func fieldPrompt(_ text: String) -> Text {
-        Text(text).foregroundColor(.white.opacity(0.4))
+        Text(text).foregroundColor(Theme.textSecondary)
     }
 
     private func hint(_ text: String) -> some View {
@@ -310,10 +318,12 @@ struct AuthView: View {
 
     private func submit() async {
         if isRegistering {
+            let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
             await auth.register(
                 email: email.trimmingCharacters(in: .whitespacesAndNewlines),
                 password: password,
-                displayName: trimmedDisplayName
+                displayName: trimmedDisplayName,
+                name: trimmedName.isEmpty ? nil : trimmedName
             )
         } else {
             await auth.login(

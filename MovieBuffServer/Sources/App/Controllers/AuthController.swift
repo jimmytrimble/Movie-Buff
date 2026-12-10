@@ -69,6 +69,9 @@ struct AuthController: RouteCollection {
             passwordHash: try Bcrypt.hash(body.password),
             displayName: body.displayName
         )
+        if let name = body.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            user.name = name
+        }
 
         // Launch promo: the first N accounts become "founders" with complimentary
         // premium. Limit is configurable via FOUNDER_LIMIT (default 50). Counted

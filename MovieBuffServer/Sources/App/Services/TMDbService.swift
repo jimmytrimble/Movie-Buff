@@ -99,8 +99,9 @@ struct TMDbService {
     /// Returns all YouTube video IDs for a movie, ordered by preference:
     /// official Trailer → any Trailer → official Teaser → any Teaser.
     /// Caller is expected to walk the list and pick the first embeddable one.
-    func trailerKeys(tmdbID: Int) async throws -> [String] {
-        let uri = URI(string: "\(Self.baseURL)/movie/\(tmdbID)/videos")
+    func trailerKeys(tmdbID: Int, mediaType: String = "movie") async throws -> [String] {
+        let path = mediaType == "tv" ? "tv" : "movie"
+        let uri = URI(string: "\(Self.baseURL)/\(path)/\(tmdbID)/videos")
         let response = try await client.get(uri) { req in
             try req.query.encode(["api_key": apiKey])
         }
@@ -269,26 +270,29 @@ actor TMDbTrailerCache {
         let expiresAt: Date
     }
 
-    private var cache: [Int: Entry] = [:]
+    // Keyed by "mediaType-tmdbID" since TMDb movie and TV ids share the same number space.
+    private var cache: [String: Entry] = [:]
     private let ttl: TimeInterval = 24 * 60 * 60
 
     func embeddableTrailerKey(
         for tmdbID: Int,
+        mediaType: String = "movie",
         using service: TMDbService,
         client: any Client
     ) async throws -> String? {
-        if let entry = cache[tmdbID], entry.expiresAt > Date() {
+        let cacheKey = "\(mediaType)-\(tmdbID)"
+        if let entry = cache[cacheKey], entry.expiresAt > Date() {
             return entry.key
         }
-        let candidates = try await service.trailerKeys(tmdbID: tmdbID)
+        let candidates = try await service.trailerKeys(tmdbID: tmdbID, mediaType: mediaType)
         for key in candidates {
             if await Self.isEmbeddable(youtubeID: key, client: client) {
-                cache[tmdbID] = Entry(key: key, expiresAt: Date().addingTimeInterval(ttl))
+                cache[cacheKey] = Entry(key: key, expiresAt: Date().addingTimeInterval(ttl))
                 return key
             }
         }
         // Cache the negative result so we don't retry a movie with only non-embeddable trailers.
-        cache[tmdbID] = Entry(key: nil, expiresAt: Date().addingTimeInterval(ttl))
+        cache[cacheKey] = Entry(key: nil, expiresAt: Date().addingTimeInterval(ttl))
         return nil
     }
 

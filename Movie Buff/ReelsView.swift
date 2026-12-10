@@ -22,7 +22,7 @@ struct ReelsView: View {
 
             if reels.isEmpty {
                 if isLoading {
-                    ProgressView().tint(.white)
+                    ProgressView().tint(Theme.textSecondary)
                 } else if let errorMessage {
                     RetryErrorView(message: errorMessage) { Task { await loadFirstPage() } }
                 } else {
@@ -34,6 +34,9 @@ struct ReelsView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .navigationBarHidden(true)
+        // Reels is an immersive, always-dark surface (like IG/TikTok), so pin the
+        // subtree to dark regardless of the app's light/dark setting.
+        .environment(\.colorScheme, .dark)
         .task {
             if reels.isEmpty { await loadFirstPage() }
         }
@@ -58,7 +61,7 @@ struct ReelsView: View {
                     }
                 }
                 if isLoadingMore {
-                    ProgressView().tint(.white).padding(24)
+                    ProgressView().tint(Theme.textSecondary).padding(24)
                 }
             }
             .scrollTargetLayout()
@@ -80,7 +83,7 @@ struct ReelsView: View {
                 .opacity(0.85)
             Text("No trailers right now")
                 .font(.sectionTitle)
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.textPrimary)
             Button("Try again") {
                 Task { await loadFirstPage() }
             }
@@ -177,7 +180,7 @@ private struct TrailerCard: View {
             if isPaused, reel.youtubeID != nil, !playbackFailed {
                 Image(systemName: "play.fill")
                     .font(.system(size: 60))
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundStyle(Theme.textPrimary)
                     .shadow(color: .black.opacity(0.6), radius: 8)
                     .transition(.opacity.combined(with: .scale))
                     .allowsHitTesting(false)
@@ -189,7 +192,7 @@ private struct TrailerCard: View {
             if showHeartBurst {
                 Image(systemName: "heart.fill")
                     .font(.system(size: 120))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.textPrimary)
                     .shadow(color: .black.opacity(0.35), radius: 14)
                     .transition(.scale(scale: 0.4).combined(with: .opacity))
                     .allowsHitTesting(false)
@@ -248,13 +251,13 @@ private struct TrailerCard: View {
         VStack(spacing: 14) {
             Image(systemName: "play.slash.fill")
                 .font(.system(size: 44))
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(Theme.textSecondary)
             Text("Trailer can't play here")
                 .font(.headline)
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.textPrimary)
             Text("The uploader has embed disabled for this video.")
                 .font(.footnote)
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 40)
             if let url = URL(string: reel.trailer) {
@@ -269,7 +272,7 @@ private struct TrailerCard: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .background(Theme.accent, in: Capsule())
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Theme.onAccent)
                 }
                 .buttonStyle(.plain)
             }
@@ -285,21 +288,21 @@ private struct TrailerCard: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(reel.title)
                         .font(.title2.bold())
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.textPrimary)
                         .shadow(color: .black.opacity(0.7), radius: 4, y: 2)
                     HStack(spacing: 8) {
                         if let year = reel.year, !year.isEmpty {
                             Text(year)
                                 .font(.footnote)
-                                .foregroundStyle(.white.opacity(0.85))
+                                .foregroundStyle(Theme.textPrimary)
                         }
                         ForEach(reel.genres.prefix(2), id: \.self) { g in
                             Text(g)
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
-                                .background(.white.opacity(0.15), in: Capsule())
-                                .foregroundStyle(.white)
+                                .background(Theme.fill, in: Capsule())
+                                .foregroundStyle(Theme.textPrimary)
                         }
                     }
                     Button {
@@ -313,7 +316,7 @@ private struct TrailerCard: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
                         .background(Theme.accent, in: Capsule())
-                        .foregroundStyle(.black)
+                        .foregroundStyle(Theme.onAccent)
                     }
                     .buttonStyle(.plain)
                 }

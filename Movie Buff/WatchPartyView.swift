@@ -18,12 +18,14 @@ struct WatchPartyTabView: View {
         ZStack {
             Theme.backgroundGradient.ignoresSafeArea()
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    startCard
+                VStack(alignment: .leading, spacing: 18) {
+                    hero
+                    startButton
 
                     if !notifications.watchParties.isEmpty, let uid = auth.user?.id {
-                        VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 0) {
                             partiesHeader(count: notifications.watchParties.count)
+                                .padding(.bottom, 4)
                             ForEach(notifications.watchParties) { party in
                                 WatchPartySwipeRow(
                                     party: party,
@@ -47,12 +49,11 @@ struct WatchPartyTabView: View {
         #endif
         .toolbarBackground(Theme.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 HStack(spacing: 8) {
                     Image(systemName: "popcorn.fill").foregroundStyle(Theme.accent)
-                    Text("Watch Party").font(.sectionTitle).foregroundStyle(.white)
+                    Text("Watch Party").font(.sectionTitle).foregroundStyle(Theme.textPrimary)
                 }
             }
         }
@@ -70,65 +71,51 @@ struct WatchPartyTabView: View {
     }
 
     private func partiesHeader(count: Int) -> some View {
-        HStack {
-            Text("Your Parties")
-                .font(.sectionTitle)
-                .foregroundStyle(.white)
-            Text("\(count)")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.6))
-                .padding(.horizontal, 8).padding(.vertical, 2)
-                .background(.white.opacity(0.08), in: Capsule())
-            Spacer()
-        }
+        SectionHeader("Your Parties", count: count)
     }
 
-    private var startCard: some View {
-        Button { showingBuilder = true } label: {
-            HStack(spacing: 14) {
-                Image(systemName: "sparkles.tv.fill")
-                    .font(.title2)
-                    .foregroundStyle(.black)
-                    .frame(width: 46, height: 46)
-                    .background(.black.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Start a Watch Party")
-                        .font(.headline)
-                        .foregroundStyle(.black)
-                    Text("Pick a movie together — up to 8 swipe until you agree.")
-                        .font(.caption)
-                        .foregroundStyle(.black.opacity(0.65))
-                        .lineLimit(2)
-                }
-
-                Spacer(minLength: 8)
-
-                Image(systemName: "plus.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(.black.opacity(0.85))
-            }
-            .padding(16)
-            .background(
-                LinearGradient(colors: [Theme.gold, Theme.goldSoft],
-                               startPoint: .topLeading, endPoint: .bottomTrailing),
-                in: RoundedRectangle(cornerRadius: 16)
-            )
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("WATCH TOGETHER")
+                .font(.caption2.weight(.heavy))
+                .tracking(2)
+                .foregroundStyle(Theme.gold)
+            Text("Pick something, together")
+                .font(.system(.title2, design: .default).weight(.black))
+                .foregroundStyle(Theme.textPrimary)
+            Text("Start a session, invite up to 8 friends, and swipe until you all land on the same movie.")
+                .font(.footnote)
+                .foregroundStyle(Theme.textSecondary)
         }
-        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var startButton: some View {
+        Button { showingBuilder = true } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles.tv.fill")
+                Text("Start a Watch Party")
+            }
+            .font(.headline)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 15)
+            .background(Theme.accentGradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .foregroundStyle(Theme.onAccent)
+        }
+        .buttonStyle(PressableButtonStyle())
     }
 
     private var emptyState: some View {
         VStack(spacing: 12) {
             Image(systemName: "film.stack")
                 .font(.system(size: 52))
-                .foregroundStyle(.white.opacity(0.3))
+                .foregroundStyle(Theme.textTertiary)
             Text("No active parties")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(Theme.textSecondary)
             Text("Start one above, or accept an invite from a friend.")
                 .font(.caption)
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
@@ -186,7 +173,7 @@ struct WatchPartyBuilderView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
                                 Text("Invite (\(selected.count)/7)")
-                                    .font(.headline).foregroundStyle(.white.opacity(0.85))
+                                    .font(.headline).foregroundStyle(Theme.textPrimary)
                                 Spacer()
                             }
                             FriendMultiPicker(
@@ -209,11 +196,10 @@ struct WatchPartyBuilderView: View {
             #endif
             .toolbarBackground(Theme.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Theme.textSecondary)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
@@ -245,7 +231,7 @@ struct WatchPartyBuilderView: View {
     private var sourcePicker: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Pick from")
-                .font(.headline).foregroundStyle(.white.opacity(0.85))
+                .font(.headline).foregroundStyle(Theme.textPrimary)
             HStack(spacing: 8) {
                 sourceChip("Shuffle Our Lists", value: .shuffle, icon: "shuffle")
                 sourceChip("A Genre", value: .genre, icon: "theatermasks")
@@ -270,9 +256,9 @@ struct WatchPartyBuilderView: View {
 
     private var genrePicker: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Genre").font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
+            Text("Genre").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
             if categories.isEmpty {
-                ProgressView().tint(.white.opacity(0.6))
+                ProgressView().tint(Theme.textSecondary)
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 8)], spacing: 8) {
                     ForEach(categories, id: \.self) { g in
@@ -347,16 +333,16 @@ struct FriendMultiPicker: View {
 
             if !trimmed.isEmpty {
                 if isSearching {
-                    ProgressView().tint(.white.opacity(0.6)).frame(maxWidth: .infinity)
+                    ProgressView().tint(Theme.textSecondary).frame(maxWidth: .infinity)
                 } else if searchResults.isEmpty {
                     Text("No users found.")
-                        .font(.caption).foregroundStyle(.white.opacity(0.5))
+                        .font(.caption).foregroundStyle(Theme.textSecondary)
                 } else {
                     ForEach(searchResults) { user in pickerRow(user, isFriend: friendIDs.contains(user.id)) }
                 }
             } else if acceptedFriends.isEmpty {
                 Text("You have no friends yet — search by name or email to invite anyone.")
-                    .font(.caption).foregroundStyle(.white.opacity(0.5))
+                    .font(.caption).foregroundStyle(Theme.textSecondary)
             } else {
                 ForEach(acceptedFriends) { user in pickerRow(user, isFriend: true) }
             }
@@ -380,23 +366,23 @@ struct FriendMultiPicker: View {
 
     private var searchField: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.5))
+            Image(systemName: "magnifyingglass").foregroundStyle(Theme.textSecondary)
             TextField("", text: $query,
                       prompt: Text("Search people by name or email").foregroundColor(.gray))
                 #if os(iOS)
                 .textInputAutocapitalization(.never)
                 #endif
                 .autocorrectionDisabled()
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.textPrimary)
             if !query.isEmpty {
                 Button { query = ""; searchResults = [] } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.white.opacity(0.4))
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.textTertiary)
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(12)
-        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func pickerRow(_ user: UserDTO, isFriend: Bool) -> some View {
@@ -406,17 +392,15 @@ struct FriendMultiPicker: View {
                 PartyAvatarView(label: label(for: user))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(label(for: user))
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
                     if !isFriend {
                         Text("Not a friend")
                             .font(.caption2).foregroundStyle(.orange.opacity(0.9))
-                    } else if let name = user.displayName, !name.isEmpty, name != user.email {
-                        Text(user.email).font(.caption).foregroundStyle(.white.opacity(0.5))
                     }
                 }
                 Spacer()
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(isSelected ? Theme.accent : .white.opacity(0.3))
+                    .foregroundStyle(isSelected ? Theme.accent : Theme.textTertiary)
             }
             .padding(10)
             .background(
@@ -484,7 +468,7 @@ struct WatchPartyInvitePeopleSheet: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         Text("Add up to \(remaining) more")
-                            .font(.headline).foregroundStyle(.white.opacity(0.85))
+                            .font(.headline).foregroundStyle(Theme.textPrimary)
                         FriendMultiPicker(
                             selected: $selected,
                             excludedIDs: Set(party.participants.map { $0.user.id }),
@@ -504,10 +488,9 @@ struct WatchPartyInvitePeopleSheet: View {
             #endif
             .toolbarBackground(Theme.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }.foregroundStyle(.white.opacity(0.7))
+                    Button("Cancel") { dismiss() }.foregroundStyle(Theme.textSecondary)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
@@ -591,7 +574,6 @@ struct WatchPartyLobbyView: View {
         #endif
         .toolbarBackground(Theme.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
         .alert("Not everyone's ready", isPresented: $showStartConfirm) {
             Button("Start anyway", role: .destructive) { Task { await hostStart() } }
             Button("Keep waiting", role: .cancel) {}
@@ -607,9 +589,9 @@ struct WatchPartyLobbyView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(party.allReady ? "Everyone's ready!" : "Getting ready…")
-                .font(.title2.bold()).foregroundStyle(.white)
+                .font(.title2.bold()).foregroundStyle(Theme.textPrimary)
             Text(sourceLine)
-                .font(.footnote).foregroundStyle(.white.opacity(0.6))
+                .font(.footnote).foregroundStyle(Theme.textSecondary)
         }
     }
 
@@ -629,11 +611,11 @@ struct WatchPartyLobbyView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text(p.displayLabel)
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
                             if p.isHost {
                                 Text("HOST")
                                     .font(.caption2.weight(.bold))
-                                    .foregroundStyle(.black)
+                                    .foregroundStyle(Theme.onAccent)
                                     .padding(.horizontal, 6).padding(.vertical, 2)
                                     .background(Theme.accent, in: Capsule())
                             }
@@ -666,7 +648,7 @@ struct WatchPartyLobbyView: View {
                 }
             }
             Text("Starts automatically once everyone's ready.")
-                .font(.caption).foregroundStyle(.white.opacity(0.5))
+                .font(.caption).foregroundStyle(Theme.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .center)
 
             destructiveButton("Cancel Party") { await leave() }
@@ -691,7 +673,7 @@ struct WatchPartyLobbyView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 14)
         .background(Theme.accent, in: RoundedRectangle(cornerRadius: 12))
-        .foregroundStyle(.black)
+        .foregroundStyle(Theme.onAccent)
     }
 
     private func secondaryLabel(_ text: String, icon: String) -> some View {
@@ -700,7 +682,7 @@ struct WatchPartyLobbyView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
             .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-            .foregroundStyle(.white)
+            .foregroundStyle(Theme.textPrimary)
     }
 
     private func destructiveButton(_ text: String, action: @escaping () async -> Void) -> some View {
@@ -815,7 +797,6 @@ struct WatchPartySwipeView: View {
         #endif
         .toolbarBackground(Theme.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Button {
@@ -824,7 +805,7 @@ struct WatchPartySwipeView: View {
                         dismiss()
                     }
                 } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.white.opacity(0.5))
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.textSecondary)
                 }
             }
         }
@@ -846,10 +827,10 @@ struct WatchPartySwipeView: View {
     private var header: some View {
         VStack(spacing: 4) {
             Text("Watching with \(otherNames)")
-                .font(.subheadline).foregroundStyle(.white.opacity(0.6))
+                .font(.subheadline).foregroundStyle(Theme.textSecondary)
                 .lineLimit(1)
             Text("\(currentIndex + 1) / \(party.deck.count)")
-                .font(.caption).foregroundStyle(.white.opacity(0.4))
+                .font(.caption).foregroundStyle(Theme.textTertiary)
         }
     }
 
@@ -891,7 +872,7 @@ struct WatchPartySwipeView: View {
         .aspectRatio(2/3, contentMode: .fit)
         .overlay(
             RoundedRectangle(cornerRadius: 20)
-                .stroke(.white.opacity(0.08), lineWidth: 1)
+                .stroke(Theme.divider, lineWidth: 1)
         )
     }
 
@@ -909,12 +890,12 @@ struct WatchPartySwipeView: View {
             )
             VStack(alignment: .leading, spacing: 4) {
                 Text(movie.title)
-                    .font(.title3.bold()).foregroundStyle(.white).lineLimit(2)
+                    .font(.title3.bold()).foregroundStyle(Theme.textPrimary).lineLimit(2)
                 if let year = movie.year, !year.isEmpty {
-                    Text(year).font(.caption).foregroundStyle(.white.opacity(0.7))
+                    Text(year).font(.caption).foregroundStyle(Theme.textSecondary)
                 }
                 Text("Double-tap for details")
-                    .font(.caption2).foregroundStyle(.white.opacity(0.5))
+                    .font(.caption2).foregroundStyle(Theme.textSecondary)
             }
             .padding()
         }
@@ -926,21 +907,21 @@ struct WatchPartySwipeView: View {
     private func cardBack(_ movie: WatchPartyDeckEntry) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                Text(movie.title).font(.title3.bold()).foregroundStyle(.white)
+                Text(movie.title).font(.title3.bold()).foregroundStyle(Theme.textPrimary)
                 if let detail = backDetail, detail.imdbID == movie.imdbID {
                     if let rating = detail.imdbRating, rating != "N/A" {
                         Label(rating, systemImage: "star.fill").foregroundStyle(.yellow).font(.caption)
                     }
-                    if let genre = detail.genre { Text(genre).font(.footnote).foregroundStyle(.white.opacity(0.7)) }
-                    if let plot = detail.plot { Text(plot).font(.footnote).foregroundStyle(.white.opacity(0.85)) }
+                    if let genre = detail.genre { Text(genre).font(.footnote).foregroundStyle(Theme.textSecondary) }
+                    if let plot = detail.plot { Text(plot).font(.footnote).foregroundStyle(Theme.textPrimary) }
                     if let actors = detail.actors, actors != "N/A" {
-                        Text("Cast: \(actors)").font(.caption).foregroundStyle(.white.opacity(0.6))
+                        Text("Cast: \(actors)").font(.caption).foregroundStyle(Theme.textSecondary)
                     }
                 } else {
-                    HStack { ProgressView().tint(.white.opacity(0.6)); Text("Loading…").foregroundStyle(.white.opacity(0.5)) }
+                    HStack { ProgressView().tint(Theme.textSecondary); Text("Loading…").foregroundStyle(Theme.textSecondary) }
                         .task { backDetail = try? await MovieService().detail(imdbID: movie.imdbID) }
                 }
-                Text("Double-tap to flip back").font(.caption2).foregroundStyle(.white.opacity(0.4))
+                Text("Double-tap to flip back").font(.caption2).foregroundStyle(Theme.textTertiary)
             }
             .padding()
         }
@@ -1026,7 +1007,7 @@ struct WatchPartySwipeView: View {
             .scaleEffect(matchAppeared ? 1 : 0.7)
             .opacity(matchAppeared ? 1 : 0)
 
-            Text(movie.title).font(.title3.bold()).foregroundStyle(.white).multilineTextAlignment(.center)
+            Text(movie.title).font(.title3.bold()).foregroundStyle(Theme.textPrimary).multilineTextAlignment(.center)
 
             NavigationLink {
                 MovieDetailView(imdbID: movie.imdbID)
@@ -1036,7 +1017,7 @@ struct WatchPartySwipeView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
                     .background(Theme.accent, in: RoundedRectangle(cornerRadius: 12))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Theme.onAccent)
             }
 
             Button {
@@ -1047,7 +1028,7 @@ struct WatchPartySwipeView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
                     .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.textPrimary)
             }
         }
         .padding(.horizontal)
@@ -1069,9 +1050,9 @@ struct WatchPartySwipeView: View {
 
     private var exhaustedView: some View {
         VStack(spacing: 12) {
-            Image(systemName: "film.stack").font(.system(size: 60)).foregroundStyle(.white.opacity(0.4))
+            Image(systemName: "film.stack").font(.system(size: 60)).foregroundStyle(Theme.textTertiary)
             Text("You've seen every movie in the deck.")
-                .foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center)
+                .foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
             Button("End Party") {
                 Task { try? await service.end(party.id); dismiss() }
             }
@@ -1191,24 +1172,19 @@ struct WatchPartyInviteRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
                 Text(subtitle)
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
             }
 
             Spacer()
 
-            Text(callToAction)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.black)
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(Theme.accent, in: Capsule())
+            Text(callToAction).goldCapsule(horizontal: 14, vertical: 7)
         }
-        .padding(12)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+        .flatListRow()
     }
 
     /// Overlapping initial bubbles for the other members, with a people-count
@@ -1225,14 +1201,15 @@ struct WatchPartyInviteRow: View {
                         .background(Theme.accent.opacity(0.15), in: Circle())
                 } else {
                     ForEach(shown) { participant in
-                        PartyAvatarBubble(label: participant.displayLabel, size: 40)
+                        InitialAvatar(label: participant.displayLabel, size: 40,
+                                      singleInitial: true, ring: true)
                     }
                 }
             }
             if groupSize >= 3 {
                 Text("\(groupSize)")
                     .font(.caption2.weight(.bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.textPrimary)
                     .frame(minWidth: 14)
                     .padding(.vertical, 2).padding(.horizontal, 5)
                     .background(Theme.accent, in: Capsule())
@@ -1240,30 +1217,6 @@ struct WatchPartyInviteRow: View {
                     .offset(x: 8, y: -6)
             }
         }
-    }
-}
-
-/// A single gold bubble showing a member's first initial, used in the party cluster.
-private struct PartyAvatarBubble: View {
-    let label: String
-    let size: CGFloat
-
-    private var initial: String {
-        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.first.map { String($0).uppercased() } ?? "?"
-    }
-
-    var body: some View {
-        Circle()
-            .fill(LinearGradient(colors: [Theme.gold, Theme.goldSoft],
-                                 startPoint: .topLeading, endPoint: .bottomTrailing))
-            .frame(width: size, height: size)
-            .overlay(
-                Text(initial)
-                    .font(.system(size: size * 0.42, weight: .black))
-                    .foregroundStyle(.black)
-            )
-            .overlay(Circle().stroke(Theme.surface, lineWidth: 2))
     }
 }
 
@@ -1342,7 +1295,7 @@ struct SwipeActionContainer<Content: View>: View {
                     Image(systemName: actionIcon).font(.subheadline.weight(.bold))
                     Text(actionLabel).font(.caption2.weight(.semibold))
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.textPrimary)
                 .frame(width: revealWidth)
                 .frame(maxHeight: .infinity)
                 .background(actionColor)
@@ -1405,6 +1358,6 @@ struct PartyAvatarView: View {
             .fill(LinearGradient(colors: [Theme.gold, Theme.goldSoft],
                                  startPoint: .topLeading, endPoint: .bottomTrailing))
             .frame(width: 40, height: 40)
-            .overlay(Text(initials).font(.subheadline.weight(.black)).foregroundStyle(.black))
+            .overlay(Text(initials).font(.subheadline.weight(.black)).foregroundStyle(Theme.onAccent))
     }
 }

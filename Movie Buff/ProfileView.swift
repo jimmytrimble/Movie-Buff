@@ -46,7 +46,7 @@ struct ProfileAvatar: View {
                     .overlay(
                         Text(initials)
                             .font(.system(size: size * 0.4, weight: .black))
-                            .foregroundStyle(.black)
+                            .foregroundStyle(Theme.onAccent)
                     )
             }
         }
@@ -65,13 +65,18 @@ enum ProfileTab: String, CaseIterable {
 
 struct ProfileView: View {
     @Environment(AuthStore.self) private var auth
+    @Environment(NotificationsStore.self) private var notifications
+    @Environment(SubscriptionStore.self) private var subscriptions
     @Environment(\.dismiss) private var dismiss
 
+    @State private var showingMessages = false
+    @State private var messagesUnread = 0
     @State private var profile: ProfileDTO?
     @State private var isLoading = false
     @State private var errorMessage: String?
 
     @State private var bioDraft = ""
+    @State private var nameDraft = ""
     @State private var isEditing = false
     @State private var isPublic = false
     @State private var savedVis: ProfileVisibility = .friends
@@ -85,6 +90,11 @@ struct ProfileView: View {
     @State private var selectedTab: ProfileTab = .saved
 
     private let service = ProfileService()
+    private let messageService = MessageService()
+
+    private func refreshMessagesUnread() async {
+        if auth.isPremium { messagesUnread = (try? await messageService.unreadCount()) ?? 0 }
+    }
 
     var body: some View {
         NavigationStack {
@@ -112,11 +122,29 @@ struct ProfileView: View {
             #endif
             .toolbarBackground(Theme.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
-                        .foregroundStyle(.white.opacity(0.7))
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { showingMessages = true } label: {
+                        MessagesIconLabel(unread: messagesUnread)
+                    }
+                }
+                ToolbarItem(placement: .topBarLeading) {
+                    NavigationLink {
+                        FriendsView()
+                    } label: {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: "person.2.fill")
+                                .foregroundStyle(Theme.accent)
+                            if notifications.incomingRequestCount > 0 {
+                                Text("\(notifications.incomingRequestCount)")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 5).padding(.vertical, 2)
+                                    .background(Color.red, in: Capsule())
+                                    .offset(x: 10, y: -8)
+                            }
+                        }
+                    }
                 }
                 if !auth.isGuest {
                     ToolbarItemGroup(placement: .primaryAction) {
@@ -137,7 +165,12 @@ struct ProfileView: View {
             .navigationDestination(for: MovieSummary.self) { movie in
                 MovieDetailView(imdbID: movie.imdbID)
             }
-            .task { await load() }
+            .sheet(isPresented: $showingMessages, onDismiss: { Task { await refreshMessagesUnread() } }) {
+                MessagesView()
+                    .environment(auth)
+                    .environment(subscriptions)
+            }
+            .task { await load(); await refreshMessagesUnread() }
         }
     }
 
@@ -153,7 +186,7 @@ struct ProfileView: View {
                     PhotosPicker(selection: $photoItem, matching: .images) {
                         Image(systemName: isUploadingAvatar ? "hourglass" : "camera.fill")
                             .font(.caption)
-                            .foregroundStyle(.black)
+                            .foregroundStyle(Theme.onAccent)
                             .padding(8)
                             .background(Theme.accent, in: Circle())
                     }
@@ -163,7 +196,12 @@ struct ProfileView: View {
             }
             Text(identityLabel)
                 .font(.sectionTitle)
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.textPrimary)
+            if let realName = profile?.user.name, !realName.isEmpty {
+                Text(realName)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textSecondary)
+            }
 
             bioView
         }
@@ -181,7 +219,7 @@ struct ProfileView: View {
         if let bio = profile?.user.bio, !bio.isEmpty {
             Text(bio)
                 .font(.footnote)
-                .foregroundStyle(.white.opacity(0.75))
+                .foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
         }
@@ -190,12 +228,16 @@ struct ProfileView: View {
     /// Enter/leave edit mode. Persists a changed bio when leaving.
     private func toggleEditing() {
         if isEditing {
-            let trimmed = bioDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed != (profile?.user.bio ?? "") {
-                Task { await saveInfo(bio: bioDraft) }
+            let trimmedBio = bioDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedName = nameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let bioChanged = trimmedBio != (profile?.user.bio ?? "")
+            let nameChanged = trimmedName != (profile?.user.name ?? "")
+            if bioChanged || nameChanged {
+                Task { await saveInfo(bio: bioDraft, name: nameDraft) }
             }
         } else {
             bioDraft = profile?.user.bio ?? ""
+            nameDraft = profile?.user.name ?? ""
         }
         withAnimation(.easeInOut(duration: 0.2)) { isEditing.toggle() }
     }
@@ -204,7 +246,16 @@ struct ProfileView: View {
     private var editSettingsBox: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Bio").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                Text("Name").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
+                TextField("", text: $nameDraft,
+                          prompt: Text("Add your name").foregroundColor(.gray))
+                    #if os(iOS)
+                    .textInputAutocapitalization(.words)
+                    #endif
+                    .modifier(ProfileFieldStyle())
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Bio").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
                 TextField("", text: $bioDraft,
                           prompt: Text("Add a short bio").foregroundColor(.gray),
                           axis: .vertical)
@@ -235,10 +286,10 @@ struct ProfileView: View {
         )
         return Toggle(isOn: binding) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Public profile").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                Text("Public profile").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
                 Text(isPublic ? "Anyone can find and view your profile."
                               : "Only you and your friends can view your profile.")
-                    .font(.caption).foregroundStyle(.white.opacity(0.6))
+                    .font(.caption).foregroundStyle(Theme.textSecondary)
             }
         }
         .tint(Theme.accent)
@@ -251,7 +302,7 @@ struct ProfileView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Who can see")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.textPrimary)
             visibilityPickerRow(title: "Saved list", selection: $savedVis) { newValue in
                 Task { await saveInfo(savedVisibility: newValue) }
             }
@@ -277,7 +328,7 @@ struct ProfileView: View {
             set: { newValue in selection.wrappedValue = newValue; onChange(newValue) }
         )
         return VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption).foregroundStyle(.white.opacity(0.7))
+            Text(title).font(.caption).foregroundStyle(Theme.textSecondary)
             Picker(title, selection: binding) {
                 ForEach(ProfileVisibility.allCases) { Text($0.label).tag($0) }
             }
@@ -294,19 +345,20 @@ struct ProfileView: View {
             stat(count: profile?.ratings.count ?? 0, label: "Ratings")
         }
         .padding(.vertical, 12)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(alignment: .top) { Rectangle().fill(Theme.divider).frame(height: 0.5) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.divider).frame(height: 0.5) }
     }
 
     private func stat(count: Int, label: String) -> some View {
         VStack(spacing: 2) {
-            Text("\(count)").font(.title3.weight(.black)).foregroundStyle(.white)
-            Text(label).font(.caption2).foregroundStyle(.white.opacity(0.6))
+            Text("\(count)").font(.title3.weight(.black)).foregroundStyle(Theme.textPrimary)
+            Text(label).font(.caption2).foregroundStyle(Theme.textSecondary)
         }
         .frame(maxWidth: .infinity)
     }
 
     private var divider: some View {
-        Rectangle().fill(.white.opacity(0.08)).frame(width: 1, height: 28)
+        Rectangle().fill(Theme.fill).frame(width: 1, height: 28)
     }
 
     private var identityLabel: String {
@@ -322,10 +374,10 @@ struct ProfileView: View {
                 .padding(.top, 32)
             Text("You're browsing as a guest")
                 .font(.sectionTitle)
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.textPrimary)
             Text("Create an account to build your profile, save movies, and message friends.")
                 .font(.footnote)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
             Button {
@@ -341,7 +393,7 @@ struct ProfileView: View {
                                        startPoint: .leading, endPoint: .trailing),
                         in: RoundedRectangle(cornerRadius: 12)
                     )
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Theme.onAccent)
             }
             .padding(.horizontal, 24)
             .padding(.top, 8)
@@ -361,6 +413,7 @@ struct ProfileView: View {
             profile = loaded
             isPublic = loaded.user.isPublic ?? false
             bioDraft = loaded.user.bio ?? ""
+            nameDraft = loaded.user.name ?? ""
             savedVis = loaded.user.savedVisibility.flatMap(ProfileVisibility.init) ?? .friends
             commentsVis = loaded.user.commentsVisibility.flatMap(ProfileVisibility.init) ?? .friends
             ratingsVis = loaded.user.ratingsVisibility.flatMap(ProfileVisibility.init) ?? .friends
@@ -371,6 +424,7 @@ struct ProfileView: View {
 
     private func saveInfo(
         bio: String? = nil,
+        name: String? = nil,
         isPublic newPublic: Bool? = nil,
         savedVisibility: ProfileVisibility? = nil,
         commentsVisibility: ProfileVisibility? = nil,
@@ -381,6 +435,7 @@ struct ProfileView: View {
         do {
             let updated = try await service.updateInfo(
                 bio: bio?.trimmingCharacters(in: .whitespacesAndNewlines),
+                name: name?.trimmingCharacters(in: .whitespacesAndNewlines),
                 isPublic: newPublic,
                 savedVisibility: savedVisibility?.rawValue,
                 commentsVisibility: commentsVisibility?.rawValue,
@@ -437,19 +492,44 @@ struct ProfileView: View {
 struct ProfileContentTabs: View {
     let profile: ProfileDTO?
     @Binding var selectedTab: ProfileTab
+    @State private var showingWatchlist = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Picker("", selection: $selectedTab) {
-                ForEach(ProfileTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
+            threadsTabBar
 
             switch selectedTab {
             case .saved:    savedGrid
             case .comments: commentsList
             case .ratings:  ratingsList
             }
+        }
+    }
+
+    /// Threads/Instagram-style underline tab bar: evenly spaced labels with the
+    /// selected one bolded and underlined, over a full-width hairline.
+    private var threadsTabBar: some View {
+        HStack(spacing: 0) {
+            ForEach(ProfileTab.allCases, id: \.self) { tab in
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) { selectedTab = tab }
+                } label: {
+                    VStack(spacing: 8) {
+                        Text(tab.rawValue)
+                            .font(.subheadline.weight(selectedTab == tab ? .bold : .medium))
+                            .foregroundStyle(selectedTab == tab ? Theme.textPrimary : Theme.textSecondary)
+                        Rectangle()
+                            .fill(selectedTab == tab ? Theme.textPrimary : Color.clear)
+                            .frame(height: 2)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Theme.divider).frame(height: 0.5)
         }
     }
 
@@ -461,16 +541,42 @@ struct ProfileContentTabs: View {
     @ViewBuilder
     private var savedGrid: some View {
         let movies = profile?.savedMovies ?? []
-        if movies.isEmpty {
-            emptyRow("No saved movies yet.")
-        } else {
-            LazyVGrid(columns: columns, spacing: 14) {
-                ForEach(movies) { saved in
-                    NavigationLink(value: saved.summary) {
-                        ProfilePoster(posterURL: saved.posterAsURL, title: saved.title)
+        VStack(alignment: .leading, spacing: 12) {
+            if profile?.isSelf == true {
+                Button { showingWatchlist = true } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "slider.horizontal.3")
+                        Text("Manage watchlist")
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption2)
                     }
-                    .buttonStyle(.plain)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
                 }
+                .buttonStyle(.plain)
+            }
+            if movies.isEmpty {
+                emptyRow("No saved movies yet.")
+            } else {
+                LazyVGrid(columns: columns, spacing: 14) {
+                    ForEach(movies) { saved in
+                        NavigationLink(value: saved.summary) {
+                            ProfilePoster(posterURL: saved.posterAsURL, title: saved.title)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showingWatchlist) {
+            NavigationStack {
+                SavedView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { showingWatchlist = false }
+                                .foregroundStyle(Theme.accent)
+                        }
+                    }
             }
         }
     }
@@ -488,7 +594,7 @@ struct ProfileContentTabs: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(comment.content)
                                 .font(.subheadline)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Theme.textPrimary)
                                 .lineLimit(3)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             if comment.isSpoiler {
@@ -517,9 +623,9 @@ struct ProfileContentTabs: View {
                         HStack {
                             Image(systemName: rating.value == .up ? "hand.thumbsup.fill" : "hand.thumbsdown.fill")
                                 .foregroundStyle(rating.value == .up ? .green : .red)
-                            Text(rating.imdbID).font(.subheadline).foregroundStyle(.white)
+                            Text(rating.imdbID).font(.subheadline).foregroundStyle(Theme.textPrimary)
                             Spacer()
-                            Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.white.opacity(0.3))
+                            Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Theme.textTertiary)
                         }
                         .padding(12)
                         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
@@ -533,7 +639,7 @@ struct ProfileContentTabs: View {
     private func emptyRow(_ text: String) -> some View {
         Text(text)
             .font(.footnote)
-            .foregroundStyle(.white.opacity(0.45))
+            .foregroundStyle(Theme.textTertiary)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 30)
     }
@@ -552,7 +658,7 @@ struct ProfilePoster: View {
             default:
                 ZStack {
                     Theme.surface
-                    Image(systemName: "film").foregroundStyle(.white.opacity(0.35))
+                    Image(systemName: "film").foregroundStyle(Theme.textTertiary)
                 }
             }
         }
@@ -578,6 +684,7 @@ struct AccountSettingsView: View {
     @State private var successMessage: String?
     @State private var showingDeleteConfirm = false
     @State private var isDeleting = false
+    @AppStorage(AppThemeMode.storageKey) private var themeModeRaw = AppThemeMode.system.rawValue
 
     private var currentEmail: String { auth.user?.email ?? "" }
     private var currentDisplayName: String { auth.user?.displayName ?? "" }
@@ -605,6 +712,17 @@ struct AccountSettingsView: View {
             Theme.backgroundGradient.ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
+                    section(title: "Appearance") {
+                        Picker("Appearance", selection: $themeModeRaw) {
+                            ForEach(AppThemeMode.allCases) { mode in
+                                Label(mode.label, systemImage: mode.icon).tag(mode.rawValue)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        Text("Choose how Movie Buff looks. System follows your device setting.")
+                            .font(.caption).foregroundStyle(Theme.textTertiary)
+                    }
+
                     section(title: "Account") {
                         fieldLabel("Email")
                         TextField("", text: $email, prompt: Text(currentEmail).foregroundColor(.gray))
@@ -627,7 +745,7 @@ struct AccountSettingsView: View {
 
                     section(title: "Change Password") {
                         Text("Leave blank to keep your current password.")
-                            .font(.caption).foregroundStyle(.white.opacity(0.5))
+                            .font(.caption).foregroundStyle(Theme.textSecondary)
                         fieldLabel("Current Password")
                         SecureField("", text: $currentPassword,
                                     prompt: Text("Current").foregroundColor(.gray))
@@ -650,7 +768,7 @@ struct AccountSettingsView: View {
 
                     section(title: "Danger Zone") {
                         Text("Permanently delete your account and all your data. This can't be undone.")
-                            .font(.caption).foregroundStyle(.white.opacity(0.5))
+                            .font(.caption).foregroundStyle(Theme.textSecondary)
                         deleteAccountButton
                     }
                 }
@@ -675,7 +793,6 @@ struct AccountSettingsView: View {
         #endif
         .toolbarBackground(Theme.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button {
@@ -721,7 +838,7 @@ struct AccountSettingsView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
             .background(Color.red.opacity(0.9), in: RoundedRectangle(cornerRadius: 12))
-            .foregroundStyle(.white)
+            .foregroundStyle(Theme.textPrimary)
         }
         .buttonStyle(.plain)
         .disabled(isDeleting)
@@ -741,7 +858,7 @@ struct AccountSettingsView: View {
     private func fieldLabel(_ text: String) -> some View {
         Text(text)
             .font(.caption.weight(.semibold))
-            .foregroundStyle(.white.opacity(0.7))
+            .foregroundStyle(Theme.textSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -755,7 +872,7 @@ struct AccountSettingsView: View {
     @ViewBuilder
     private func section<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.sectionTitle).foregroundStyle(.white)
+            Text(title).font(.sectionTitle).foregroundStyle(Theme.textPrimary)
             VStack(alignment: .leading, spacing: 10) { content() }
                 .padding(14)
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
@@ -805,8 +922,8 @@ struct ProfileFieldStyle: ViewModifier {
         content
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-            .foregroundStyle(.white)
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10))
+            .foregroundStyle(Theme.textPrimary)
             .overlay(
                 RoundedRectangle(cornerRadius: 10)
                     .stroke(highlight ? Color.red.opacity(0.7) : Color.clear, lineWidth: 1)
@@ -852,10 +969,9 @@ struct PasswordResetSheet: View {
             #endif
             .toolbarBackground(Theme.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }.foregroundStyle(.white.opacity(0.7))
+                    Button("Cancel") { dismiss() }.foregroundStyle(Theme.textSecondary)
                 }
             }
         }
@@ -864,7 +980,7 @@ struct PasswordResetSheet: View {
     private var emailStep: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Enter the email associated with your account. We'll send you a 6-digit code.")
-                .font(.footnote).foregroundStyle(.white.opacity(0.7))
+                .font(.footnote).foregroundStyle(Theme.textSecondary)
             TextField("", text: $email, prompt: Text("you@example.com").foregroundColor(.gray))
                 .textContentType(.emailAddress)
                 #if os(iOS)
@@ -883,7 +999,7 @@ struct PasswordResetSheet: View {
     private var codeStep: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("If \(email) has an account, you'll receive a 6-digit code. Enter it below along with your new password.")
-                .font(.footnote).foregroundStyle(.white.opacity(0.7))
+                .font(.footnote).foregroundStyle(Theme.textSecondary)
             TextField("", text: $code, prompt: Text("6-digit code").foregroundColor(.gray))
                 #if os(iOS)
                 .keyboardType(.numberPad)
@@ -918,7 +1034,7 @@ struct PasswordResetSheet: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)
         .background(Theme.accent, in: RoundedRectangle(cornerRadius: 10))
-        .foregroundStyle(.black)
+        .foregroundStyle(Theme.onAccent)
     }
 
     private func banner(text: String, color: Color) -> some View {

@@ -55,6 +55,7 @@ struct ProfileRatingDTO: Content {
 /// client can update either independently.
 struct UpdateProfileInfoRequest: Content {
     let bio: String?
+    let name: String?
     let isPublic: Bool?
     let savedVisibility: String?
     let commentsVisibility: String?

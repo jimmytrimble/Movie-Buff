@@ -52,7 +52,6 @@ struct MovieDetailView: View {
         #endif
         .toolbarBackground(Theme.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             if detail != nil {
                 ToolbarItem(placement: .automatic) {
@@ -138,17 +137,17 @@ struct MovieDetailView: View {
 
             Text(detail.title)
                 .font(.title.bold())
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.textPrimary)
 
             HStack(spacing: 12) {
                 if let rating = detail.imdbRating, rating != "N/A" {
                     Label(rating, systemImage: "star.fill").foregroundStyle(.yellow)
                 }
                 if let year = detail.year, !year.isEmpty {
-                    Text(year).foregroundStyle(.white.opacity(0.7))
+                    Text(year).foregroundStyle(Theme.textSecondary)
                 }
                 if let runtime = detail.runtime, runtime != "N/A" {
-                    Text(runtime).foregroundStyle(.white.opacity(0.7))
+                    Text(runtime).foregroundStyle(Theme.textSecondary)
                 }
             }
             .font(.subheadline)
@@ -164,7 +163,7 @@ struct MovieDetailView: View {
             } label: {
                 HStack {
                     if isMutating {
-                        ProgressView().tint(.white)
+                        ProgressView().tint(Theme.textSecondary)
                     } else {
                         Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
                             .symbolEffect(.bounce, value: isSaved)
@@ -175,7 +174,7 @@ struct MovieDetailView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
                 .background(isSaved ? Color.gray.opacity(0.3) : Theme.accent)
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.textPrimary)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
             .disabled(isMutating)
@@ -191,7 +190,7 @@ struct MovieDetailView: View {
             } label: {
                 HStack {
                     if isMutatingWatched {
-                        ProgressView().tint(.white)
+                        ProgressView().tint(Theme.textSecondary)
                     } else {
                         Image(systemName: isWatched ? "eye.fill" : "eye")
                             .symbolEffect(.bounce, value: isWatched)
@@ -229,8 +228,8 @@ struct MovieDetailView: View {
             }
             if let plot = detail.plot, plot != "N/A" {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Plot").font(.headline).foregroundStyle(.white.opacity(0.8))
-                    Text(plot).foregroundStyle(.white)
+                    Text("Plot").font(.headline).foregroundStyle(Theme.textPrimary)
+                    Text(plot).foregroundStyle(Theme.textPrimary)
                 }
                 .padding(.top, 8)
             }
@@ -251,7 +250,7 @@ struct MovieDetailView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Cast & Crew")
                     .font(.headline)
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(Theme.textPrimary)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 14) {
                         ForEach(credits.directors) { personCard($0) }
@@ -274,23 +273,23 @@ struct MovieDetailView: View {
                     default:
                         ZStack {
                             Theme.surface
-                            Image(systemName: "person.fill").foregroundStyle(.white.opacity(0.35))
+                            Image(systemName: "person.fill").foregroundStyle(Theme.textTertiary)
                         }
                     }
                 }
                 .frame(width: 72, height: 72)
                 .clipShape(Circle())
-                .overlay(Circle().stroke(.white.opacity(0.1), lineWidth: 1))
+                .overlay(Circle().stroke(Theme.divider, lineWidth: 1))
 
                 Text(person.name)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.textPrimary)
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
                 if let role = person.role, !role.isEmpty {
                     Text(role)
                         .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(Theme.textSecondary)
                         .lineLimit(1)
                 }
             }
@@ -338,16 +337,16 @@ struct MovieDetailView: View {
                     .foregroundStyle(Theme.accent)
                 Text("Where to Watch")
                     .font(.headline)
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundStyle(Theme.textPrimary)
             }
 
             switch sourcesState {
             case .loading:
                 HStack(spacing: 8) {
-                    ProgressView().tint(.white.opacity(0.6)).scaleEffect(0.8)
+                    ProgressView().tint(Theme.textSecondary).scaleEffect(0.8)
                     Text("Looking for streaming options\u{2026}")
                         .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.5))
+                        .foregroundStyle(Theme.textSecondary)
                 }
                 .padding(.vertical, 4)
 
@@ -360,7 +359,7 @@ struct MovieDetailView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(section.type)
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Theme.textSecondary)
                             .tracking(1)
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 10) {
@@ -383,10 +382,10 @@ struct MovieDetailView: View {
     private var emptySourcesState: some View {
         HStack(spacing: 8) {
             Image(systemName: "tv.slash")
-                .foregroundStyle(.white.opacity(0.4))
+                .foregroundStyle(Theme.textTertiary)
             Text("Not currently available on streaming.")
                 .font(.footnote)
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(Theme.textSecondary)
         }
         .padding(.vertical, 4)
     }
@@ -522,7 +521,7 @@ private struct SourcePill: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(source.name)
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
                 HStack(spacing: 6) {
                     if let format = source.format, !format.isEmpty {
@@ -533,7 +532,7 @@ private struct SourcePill: View {
                     if let price = source.price, price > 0 {
                         Text(String(format: "$%.2f", price))
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.65))
+                            .foregroundStyle(Theme.textSecondary)
                     }
                 }
             }
@@ -543,7 +542,7 @@ private struct SourcePill: View {
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
             .overlay(
                 RoundedRectangle(cornerRadius: 10)
-                    .stroke(.white.opacity(0.08), lineWidth: 1)
+                    .stroke(Theme.divider, lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
@@ -558,8 +557,8 @@ private struct InfoRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.caption).foregroundStyle(.white.opacity(0.6))
-            Text(value).foregroundStyle(.white)
+            Text(label).font(.caption).foregroundStyle(Theme.textSecondary)
+            Text(value).foregroundStyle(Theme.textPrimary)
         }
     }
 }
@@ -580,7 +579,6 @@ private struct TrailerPlayerSheet: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarBackground(Theme.background, for: .navigationBar)
                 .toolbarBackground(.visible, for: .navigationBar)
-                .toolbarColorScheme(.dark, for: .navigationBar)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button {
@@ -588,14 +586,14 @@ private struct TrailerPlayerSheet: View {
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.title2)
-                                .foregroundStyle(.white.opacity(0.85))
+                                .foregroundStyle(Theme.textPrimary)
                         }
                         .accessibilityLabel("Close")
                     }
                     ToolbarItem(placement: .principal) {
                         Text("Trailer")
                             .font(.headline)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.textPrimary)
                     }
                 }
         }

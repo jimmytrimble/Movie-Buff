@@ -25,14 +25,64 @@ final class MessagesStore {
 
 // MARK: - Conversation list
 
+enum MessageFilter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case unread = "Unread"
+    var id: String { rawValue }
+}
+
+/// The messages bubble icon with an unread-count badge, for toolbar buttons.
+struct MessagesIconLabel: View {
+    let unread: Int
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Image(systemName: "bubble.left.and.bubble.right.fill")
+                .font(.title3)
+                .foregroundStyle(Theme.accent)
+            if unread > 0 {
+                Text("\(min(unread, 99))")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(Color.red, in: Capsule())
+                    .offset(x: 9, y: -7)
+            }
+        }
+    }
+}
+
 struct MessagesView: View {
     @Environment(AuthStore.self) private var auth
     @Environment(\.dismiss) private var dismiss
 
     @State private var store = MessagesStore()
     @State private var showingNew = false
+    @State private var searchText = ""
+    @State private var filter: MessageFilter = .all
+    @State private var friends: [FriendDTO] = []
 
     private let friendService = FriendService()
+
+    private var acceptedFriends: [FriendDTO] { friends.filter { $0.status == .accepted } }
+    private var conversationUserIDs: Set<UUID> { Set(store.conversations.map { $0.user.id }) }
+
+    private var searchQuery: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+    private func matches(_ user: UserDTO) -> Bool {
+        guard !searchQuery.isEmpty else { return true }
+        return user.displayLabel.lowercased().contains(searchQuery)
+            || (user.name?.lowercased().contains(searchQuery) ?? false)
+    }
+    private var filteredConversations: [ConversationDTO] {
+        store.conversations.filter { matches($0.user) && (filter == .all || $0.unreadCount > 0) }
+    }
+    /// Accepted friends you don't yet have a conversation with — the "Suggested" list.
+    /// Only shown on the "All" filter (there's nothing "unread" about a suggestion).
+    private var suggestions: [FriendDTO] {
+        guard filter == .all else { return [] }
+        return acceptedFriends.filter { !conversationUserIDs.contains($0.user.id) && matches($0.user) }
+    }
 
     var body: some View {
         NavigationStack {
@@ -46,21 +96,10 @@ struct MessagesView: View {
                             message: "Chat with friends and send each other movies you love."
                         )
                     }
-                } else if store.conversations.isEmpty {
+                } else if store.conversations.isEmpty && acceptedFriends.isEmpty {
                     emptyState
                 } else {
-                    ScrollView {
-                        LazyVStack(spacing: 10) {
-                            ForEach(store.conversations) { convo in
-                                NavigationLink(value: convo.user) {
-                                    ConversationRow(conversation: convo)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding()
-                    }
-                    .refreshable { await store.refresh() }
+                    messagesContent
                 }
             }
             .navigationTitle("Messages")
@@ -69,7 +108,6 @@ struct MessagesView: View {
             #endif
             .toolbarBackground(Theme.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }.foregroundStyle(Theme.accent)
@@ -90,15 +128,119 @@ struct MessagesView: View {
                     showingNew = false
                 }
             }
-            .task { if auth.isPremium { await store.refresh() } }
+            .task {
+                if auth.isPremium {
+                    await store.refresh()
+                    await loadFriends()
+                }
+            }
         }
+    }
+
+    private var messagesContent: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                searchBar.padding(.bottom, 10)
+                filterChips.padding(.bottom, 4)
+
+                ForEach(filteredConversations) { convo in
+                    NavigationLink(value: convo.user) {
+                        ConversationRow(conversation: convo)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if !suggestions.isEmpty {
+                    SectionHeader("Suggested")
+                        .padding(.top, 18).padding(.bottom, 2)
+                    ForEach(suggestions) { friend in
+                        NavigationLink(value: friend.user) {
+                            suggestionRow(friend)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if filteredConversations.isEmpty && suggestions.isEmpty {
+                    Text("No matches for “\(searchText)”.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textTertiary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 48)
+                }
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+        }
+        .refreshable { await store.refresh(); await loadFriends() }
+    }
+
+    private var filterChips: some View {
+        HStack(spacing: 8) {
+            ForEach(MessageFilter.allCases) { f in
+                let unreadBadge = f == .unread && store.unreadCount > 0
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) { filter = f }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(f.rawValue)
+                        if unreadBadge { Text("\(store.unreadCount)").opacity(0.9) }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(filter == f ? Theme.onAccent : Theme.textPrimary)
+                    .padding(.horizontal, 14).padding(.vertical, 7)
+                    .background(filter == f ? Theme.accent : Theme.fill, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer()
+        }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Theme.textTertiary)
+            TextField("", text: $searchText, prompt: Text("Search").foregroundColor(.gray))
+                .foregroundStyle(Theme.textPrimary)
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                .autocorrectionDisabled()
+            if !searchText.isEmpty {
+                Button { searchText = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.textTertiary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(10)
+        .background(Theme.fill, in: Capsule())
+    }
+
+    private func suggestionRow(_ friend: FriendDTO) -> some View {
+        HStack(spacing: 12) {
+            ProfileAvatar(imageData: friend.user.avatarImageData, label: friend.displayLabel, size: 44)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(friend.displayLabel)
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
+                Text((friend.user.name?.isEmpty == false) ? friend.user.name! : "Tap to message")
+                    .font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(1)
+            }
+            Spacer()
+            Text("Message").goldCapsule(horizontal: 14, vertical: 7)
+        }
+        .flatListRow(inset: 56)
+    }
+
+    private func loadFriends() async {
+        if let loaded = try? await friendService.list() { friends = loaded }
     }
 
     private var emptyState: some View {
         EmptyStateView(
             icon: "bubble.left.and.bubble.right",
             title: "No messages yet",
-            message: "Start a conversation with a friend.",
+            message: "Add friends to start a conversation.",
             actionTitle: "New message",
             action: { showingNew = true }
         )
@@ -120,20 +262,19 @@ private struct ConversationRow: View {
                           label: conversation.user.displayLabel, size: 44)
             VStack(alignment: .leading, spacing: 3) {
                 Text(conversation.user.displayLabel)
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
                 Text(preview)
-                    .font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                    .font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(1)
             }
             Spacer()
             if conversation.unreadCount > 0 {
                 Text("\(conversation.unreadCount)")
-                    .font(.caption2.weight(.bold)).foregroundStyle(.black)
+                    .font(.caption2.weight(.bold)).foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 7).padding(.vertical, 3)
                     .background(Theme.accent, in: Capsule())
             }
         }
-        .padding(12)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+        .flatListRow(inset: 56)
     }
 }
 
@@ -160,19 +301,18 @@ private struct NewMessageSheet: View {
                     )
                 } else {
                     ScrollView {
-                        LazyVStack(spacing: 10) {
+                        LazyVStack(spacing: 0) {
                             ForEach(accepted) { friend in
                                 NavigationLink(value: friend.user) {
                                     HStack(spacing: 12) {
                                         ProfileAvatar(imageData: friend.user.avatarImageData,
                                                       label: friend.displayLabel, size: 40)
-                                        Text(friend.displayLabel).foregroundStyle(.white)
+                                        Text(friend.displayLabel).foregroundStyle(Theme.textPrimary)
                                         Spacer()
                                         Image(systemName: "chevron.right")
-                                            .font(.footnote).foregroundStyle(.white.opacity(0.3))
+                                            .font(.footnote).foregroundStyle(Theme.textTertiary)
                                     }
-                                    .padding(12)
-                                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+                                    .flatListRow()
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -187,10 +327,9 @@ private struct NewMessageSheet: View {
             #endif
             .toolbarBackground(Theme.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }.foregroundStyle(.white.opacity(0.7))
+                    Button("Cancel") { dismiss() }.foregroundStyle(Theme.textSecondary)
                 }
             }
             .navigationDestination(item: $navUser) { user in
@@ -245,7 +384,6 @@ struct ChatView: View {
         #endif
         .toolbarBackground(Theme.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -289,8 +427,8 @@ struct ChatView: View {
                       prompt: Text("Message").foregroundColor(.gray), axis: .vertical)
                 .lineLimit(1...4)
                 .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
-                .foregroundStyle(.white)
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: 18))
+                .foregroundStyle(Theme.textPrimary)
 
             Button {
                 let text = draft
@@ -373,7 +511,7 @@ private struct MessageBubble: View {
             AsyncImage(url: movie.posterAsURL) { phase in
                 switch phase {
                 case .success(let image): image.resizable().aspectRatio(2/3, contentMode: .fill)
-                default: ZStack { Color.black.opacity(0.2); Image(systemName: "film").foregroundStyle(.white.opacity(0.4)) }
+                default: ZStack { Color.black.opacity(0.2); Image(systemName: "film").foregroundStyle(Theme.textTertiary) }
                 }
             }
             .frame(width: 40, height: 60)
@@ -408,7 +546,7 @@ private struct MoviePickerSheet: View {
             ZStack {
                 Theme.backgroundGradient.ignoresSafeArea()
                 ScrollView {
-                    LazyVStack(spacing: 10) {
+                    LazyVStack(spacing: 0) {
                         ForEach(results) { movie in
                             Button {
                                 onPick(MessageMovieDTO(
@@ -422,15 +560,14 @@ private struct MoviePickerSheet: View {
                                     ProfilePoster(posterURL: movie.posterURL, title: movie.title)
                                         .frame(width: 44)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(movie.title).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                                        Text(movie.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
                                         if let year = movie.year {
-                                            Text(year).font(.caption).foregroundStyle(.white.opacity(0.5))
+                                            Text(year).font(.caption).foregroundStyle(Theme.textSecondary)
                                         }
                                     }
                                     Spacer()
                                 }
-                                .padding(10)
-                                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+                                .flatListRow(inset: 56)
                             }
                             .buttonStyle(.plain)
                         }
@@ -444,10 +581,9 @@ private struct MoviePickerSheet: View {
             #endif
             .toolbarBackground(Theme.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }.foregroundStyle(.white.opacity(0.7))
+                    Button("Cancel") { dismiss() }.foregroundStyle(Theme.textSecondary)
                 }
             }
             .searchable(text: $query, prompt: "Search movies & shows")

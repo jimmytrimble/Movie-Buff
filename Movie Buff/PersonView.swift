@@ -59,21 +59,21 @@ struct PersonView: View {
                             .padding(.horizontal)
                     } else if credits.isEmpty {
                         Text("No films found.")
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Theme.textSecondary)
                             .font(.footnote)
                             .padding(.horizontal)
                     } else {
                         HStack {
                             Text("Filmography")
                                 .font(.sectionTitle)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Theme.textPrimary)
                             Spacer()
                             Text("\(filteredCredits.count)")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.white.opacity(0.6))
+                                .foregroundStyle(Theme.textSecondary)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 4)
-                                .background(.white.opacity(0.08), in: Capsule())
+                                .background(Theme.fill, in: Capsule())
                         }
                         .padding(.horizontal)
 
@@ -90,7 +90,7 @@ struct PersonView: View {
                         if filteredCredits.isEmpty {
                             Text("No \(filter.label.lowercased()) credits.")
                                 .font(.footnote)
-                                .foregroundStyle(.white.opacity(0.6))
+                                .foregroundStyle(Theme.textSecondary)
                                 .padding(.horizontal)
                                 .padding(.top, 12)
                         } else {
@@ -106,14 +106,14 @@ struct PersonView: View {
                                                         .padding(.horizontal, 6)
                                                         .padding(.vertical, 2)
                                                         .background(Theme.gold, in: Capsule())
-                                                        .foregroundStyle(.black)
+                                                        .foregroundStyle(Theme.onAccent)
                                                         .padding(6)
                                                 }
                                             }
                                             if let role = credit.character ?? credit.job, !role.isEmpty {
                                                 Text(role)
                                                     .font(.caption2)
-                                                    .foregroundStyle(.white.opacity(0.55))
+                                                    .foregroundStyle(Theme.textSecondary)
                                                     .lineLimit(1)
                                                     .padding(.horizontal, 2)
                                             }
@@ -137,7 +137,6 @@ struct PersonView: View {
         #endif
         .toolbarBackground(Theme.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
         .navigationDestination(for: MovieSummary.self) { movie in
             MovieDetailView(imdbID: movie.imdbID)
         }
@@ -155,7 +154,7 @@ struct PersonView: View {
                         Theme.surface
                         Image(systemName: "person.fill")
                             .font(.title)
-                            .foregroundStyle(.white.opacity(0.4))
+                            .foregroundStyle(Theme.textTertiary)
                     }
                 }
             }
@@ -167,7 +166,7 @@ struct PersonView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(person.name)
                     .font(.title2.bold())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.textPrimary)
                 if let knownFor = person.knownFor, !knownFor.isEmpty {
                     Text(knownFor)
                         .font(.footnote)
@@ -205,35 +204,29 @@ struct PersonRow: View {
                     ZStack {
                         Theme.surface
                         Image(systemName: "person.fill")
-                            .foregroundStyle(.white.opacity(0.4))
+                            .foregroundStyle(Theme.textTertiary)
                     }
                 }
             }
             .frame(width: 56, height: 56)
             .clipShape(Circle())
-            .overlay(Circle().stroke(.white.opacity(0.1), lineWidth: 1))
+            .overlay(Circle().stroke(Theme.divider, lineWidth: 1))
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(person.name)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.textPrimary)
                 if let knownFor = person.knownFor, !knownFor.isEmpty {
                     Text(knownFor)
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Theme.textSecondary)
                 }
             }
             Spacer()
             Image(systemName: "chevron.right")
                 .font(.footnote)
-                .foregroundStyle(.white.opacity(0.4))
+                .foregroundStyle(Theme.textTertiary)
         }
-        .padding(.vertical, 8)
-        .padding(.horizontal, 12)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(.white.opacity(0.05), lineWidth: 1)
-        )
+        .flatListRow(inset: 68)
     }
 }

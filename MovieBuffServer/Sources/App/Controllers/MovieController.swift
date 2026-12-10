@@ -368,14 +368,11 @@ struct MovieController: RouteCollection {
 
     @Sendable
     func categories(req: Request) async throws -> [String] {
-        do {
-            let service = try WatchModeService.make(for: req)
-            let genres = try await WatchModeCache.shared.genres(using: service)
-            return genres.map(\.name).sorted()
-        } catch {
-            req.logger.warning("WatchMode genres fetch failed, falling back to hardcoded: \(error)")
-            return BrowseCategories.all
-        }
+        // Curated set, in a deliberate order. Every entry maps to a known, result-rich
+        // search term via `BrowseCategories.searchTerm`. We used to return WatchMode's
+        // full genre list, but many of those ("Adult", "News", "Talk Show",
+        // "Action & Adventure") produced empty or irrelevant results.
+        BrowseCategories.all
     }
 
     @Sendable
@@ -453,7 +450,7 @@ struct MovieController: RouteCollection {
             let genres = data.details.genreNames ?? []
             // Trailer lookup is a paid TMDb call; only make it for premium users.
             let trailerKey = includeTrailer
-                ? await Self.resolveTrailerKey(details: data.details, req: req)
+                ? await Self.resolveTrailerKey(imdbID: imdbID, details: data.details, req: req)
                 : nil
             req.logger.info("WatchMode: \(deduped.count) deduped options for \(imdbID), trailer=\(trailerKey ?? "none")")
             return (deduped, genres, trailerKey)
@@ -463,20 +460,33 @@ struct MovieController: RouteCollection {
         }
     }
 
-    /// Prefers TMDb's `/movie/{id}/videos` endpoint (same source the Reels feed uses, and
-    /// which verifies the video is actually embeddable), falling back to WatchMode's
-    /// `trailer` URL when TMDb has nothing or the movie has no tmdbID mapping.
-    private static func resolveTrailerKey(details: WatchModeDetails, req: Request) async -> String? {
-        if let tmdbID = details.tmdbID {
+    /// Resolves the trailer for a title, prioritizing correctness over availability.
+    ///
+    /// The authoritative source is TMDb's `/find` by IMDb id: it maps the exact title,
+    /// so the trailer always matches. WatchMode's own `tmdbID`/`trailer` fields are only
+    /// used as a last resort — they're sometimes mismapped for obscure/new titles, which
+    /// is what produced unrelated trailers (e.g. a different film's video). When TMDb
+    /// *knows* the title we trust only TMDb and return `nil` rather than risk a wrong one.
+    private static func resolveTrailerKey(imdbID: String, details: WatchModeDetails, req: Request) async -> String? {
+        if let tmdb = try? TMDbService.make(for: req) {
             do {
-                let tmdb = try TMDbService.make(for: req)
-                if let key = try await TMDbTrailerCache.shared.embeddableTrailerKey(
+                if let found = try await tmdb.findByIMDb(imdbID: imdbID) {
+                    // Title is in TMDb → trust only TMDb so we never serve a mismapped trailer.
+                    return try await TMDbTrailerCache.shared.embeddableTrailerKey(
+                        for: found.id, mediaType: found.mediaType, using: tmdb, client: req.client
+                    )
+                }
+            } catch {
+                req.logger.warning("TMDb trailer lookup via IMDb find failed for \(imdbID): \(error)")
+            }
+
+            // TMDb doesn't know this title — best-effort fall back to WatchMode's mapping.
+            if let tmdbID = details.tmdbID {
+                if let key = try? await TMDbTrailerCache.shared.embeddableTrailerKey(
                     for: tmdbID, using: tmdb, client: req.client
                 ) {
                     return key
                 }
-            } catch {
-                req.logger.warning("TMDb trailer lookup failed for tmdbID=\(tmdbID): \(error)")
             }
         }
         return details.trailer.flatMap(Self.youTubeKey(from:))

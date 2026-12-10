@@ -190,11 +190,11 @@ struct AuthService {
 
     init(client: APIClient = .shared) { self.client = client }
 
-    func register(email: String, password: String, displayName: String) async throws -> AuthResponse {
+    func register(email: String, password: String, displayName: String, name: String?) async throws -> AuthResponse {
         try await client.request(
             path: "/auth/register",
             method: "POST",
-            body: RegisterRequest(email: email, password: password, displayName: displayName)
+            body: RegisterRequest(email: email, password: password, displayName: displayName, name: name)
         )
     }
 
@@ -680,6 +680,7 @@ struct ProfileService {
 
     func updateInfo(
         bio: String? = nil,
+        name: String? = nil,
         isPublic: Bool? = nil,
         savedVisibility: String? = nil,
         commentsVisibility: String? = nil,
@@ -690,6 +691,7 @@ struct ProfileService {
             method: "PATCH",
             body: UpdateProfileInfoRequest(
                 bio: bio,
+                name: name,
                 isPublic: isPublic,
                 savedVisibility: savedVisibility,
                 commentsVisibility: commentsVisibility,

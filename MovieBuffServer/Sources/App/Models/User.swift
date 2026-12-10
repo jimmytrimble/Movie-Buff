@@ -7,7 +7,11 @@ final class User: Model, @unchecked Sendable {
     @ID(key: .id) var id: UUID?
     @Field(key: "email") var email: String
     @Field(key: "password_hash") var passwordHash: String
+    /// The handle shown throughout the app (set at signup, always present).
     @Field(key: "display_name") var displayName: String
+    /// Optional real name, settable at signup and in the profile editor. Searchable
+    /// alongside `displayName`; never required.
+    @OptionalField(key: "name") var name: String?
     @Timestamp(key: "created_at", on: .create) var createdAt: Date?
 
     // Subscription state — provider-agnostic. `subscriptionProvider` distinguishes

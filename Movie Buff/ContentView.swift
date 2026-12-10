@@ -1,10 +1,16 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct ContentView: View {
     @State private var auth = AuthStore()
     @State private var subscriptions = SubscriptionStore()
     @State private var deepLink = DeepLinkRouter()
     @State private var showPaywall = false
+    @AppStorage(AppThemeMode.storageKey) private var themeModeRaw = AppThemeMode.system.rawValue
+
+    private var themeScheme: ColorScheme? { AppThemeMode.current(themeModeRaw).colorScheme }
     #if os(iOS)
     @Environment(PushCoordinator.self) private var push
     #endif
@@ -19,7 +25,16 @@ struct ContentView: View {
         }
         .environment(auth)
         .environment(subscriptions)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(themeScheme)
+        #if os(iOS)
+        // `.preferredColorScheme` doesn't reach presented sheets, so the settings
+        // screen wouldn't flip until dismissed. Overriding the window's interface
+        // style updates the whole app — including any open sheet — immediately.
+        .onChange(of: themeModeRaw) { _, newValue in
+            applyWindowStyle(AppThemeMode.current(newValue))
+        }
+        .onAppear { applyWindowStyle(AppThemeMode.current(themeModeRaw)) }
+        #endif
         .onOpenURL { deepLink.handle($0) }
         .onChange(of: deepLink.pendingRoute) { _, route in
             guard let route else { return }
@@ -61,7 +76,7 @@ struct ContentView: View {
                         }
                     }
             }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(themeScheme)
             .environment(auth)
         }
         #endif
@@ -73,6 +88,22 @@ struct ContentView: View {
             get: { push.pendingImdbID.map(PendingDeepLink.init) },
             set: { if $0 == nil { push.clearPending() } }
         )
+    }
+
+    /// Force the chosen appearance onto every window so presented sheets flip live.
+    private func applyWindowStyle(_ mode: AppThemeMode) {
+        let style: UIUserInterfaceStyle
+        switch mode {
+        case .system: style = .unspecified
+        case .light:  style = .light
+        case .dark:   style = .dark
+        }
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                window.overrideUserInterfaceStyle = style
+            }
+        }
     }
     #endif
 }

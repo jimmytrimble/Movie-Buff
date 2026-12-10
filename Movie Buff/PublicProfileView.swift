@@ -28,7 +28,7 @@ struct PublicProfileView: View {
     /// Block/report target — works even before the full profile loads.
     private var safetyTarget: UserDTO {
         profile?.user ?? UserDTO(id: userID, email: "", displayName: preloadedName,
-                                 bio: nil, isPublic: nil, avatarBase64: nil)
+                                 name: nil, bio: nil, isPublic: nil, avatarBase64: nil)
     }
     private var isViewingSelf: Bool { profile?.isSelf == true }
 
@@ -51,9 +51,9 @@ struct PublicProfileView: View {
                     ProgressView().tint(Theme.accent).padding(.top, 120)
                 } else if let errorMessage {
                     VStack(spacing: 10) {
-                        Image(systemName: "lock.fill").font(.system(size: 44)).foregroundStyle(.white.opacity(0.4))
+                        Image(systemName: "lock.fill").font(.system(size: 44)).foregroundStyle(Theme.textTertiary)
                         Text(errorMessage)
-                            .font(.footnote).foregroundStyle(.white.opacity(0.6))
+                            .font(.footnote).foregroundStyle(Theme.textSecondary)
                             .multilineTextAlignment(.center).padding(.horizontal, 40)
                     }
                     .frame(maxWidth: .infinity).padding(.top, 120)
@@ -66,7 +66,6 @@ struct PublicProfileView: View {
         #endif
         .toolbarBackground(Theme.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             if !isViewingSelf {
                 ToolbarItem(placement: .primaryAction) {
@@ -115,10 +114,10 @@ struct PublicProfileView: View {
                           label: profile.user.displayLabel, size: 96)
                 .shadow(color: Theme.gold.opacity(0.35), radius: 12, y: 4)
             Text(profile.user.displayLabel)
-                .font(.sectionTitle).foregroundStyle(.white)
+                .font(.sectionTitle).foregroundStyle(Theme.textPrimary)
             if let bio = profile.user.bio, !bio.isEmpty {
                 Text(bio)
-                    .font(.footnote).foregroundStyle(.white.opacity(0.75))
+                    .font(.footnote).foregroundStyle(Theme.textSecondary)
                     .multilineTextAlignment(.center)
             }
         }
@@ -143,7 +142,7 @@ struct PublicProfileView: View {
                                 LinearGradient(colors: [Theme.gold, Theme.goldSoft],
                                                startPoint: .leading, endPoint: .trailing),
                                 in: RoundedRectangle(cornerRadius: 12))
-                            .foregroundStyle(.black)
+                            .foregroundStyle(Theme.onAccent)
                     }
                     .buttonStyle(.plain)
 
@@ -163,7 +162,7 @@ struct PublicProfileView: View {
                 }
             } else if requestSent {
                 Text("Friend request sent")
-                    .font(.subheadline).foregroundStyle(.white.opacity(0.6))
+                    .font(.subheadline).foregroundStyle(Theme.textSecondary)
                     .frame(maxWidth: .infinity).padding(.vertical, 12)
                     .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
             } else {
@@ -191,19 +190,20 @@ struct PublicProfileView: View {
             stat(profile.ratings.count, "Ratings")
         }
         .padding(.vertical, 12)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(alignment: .top) { Rectangle().fill(Theme.divider).frame(height: 0.5) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.divider).frame(height: 0.5) }
     }
 
     private func stat(_ count: Int, _ label: String) -> some View {
         VStack(spacing: 2) {
-            Text("\(count)").font(.title3.weight(.black)).foregroundStyle(.white)
-            Text(label).font(.caption2).foregroundStyle(.white.opacity(0.6))
+            Text("\(count)").font(.title3.weight(.black)).foregroundStyle(Theme.textPrimary)
+            Text(label).font(.caption2).foregroundStyle(Theme.textSecondary)
         }
         .frame(maxWidth: .infinity)
     }
 
     private var divider: some View {
-        Rectangle().fill(.white.opacity(0.08)).frame(width: 1, height: 28)
+        Rectangle().fill(Theme.fill).frame(width: 1, height: 28)
     }
 
     private func load() async {

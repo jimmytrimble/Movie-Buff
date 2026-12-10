@@ -22,7 +22,7 @@ struct PaywallView: View {
                         heroBadge
                         Text(reason)
                             .font(.title3.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.textPrimary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 24)
 
@@ -56,7 +56,6 @@ struct PaywallView: View {
             #endif
             .toolbarBackground(Theme.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button {
@@ -64,7 +63,7 @@ struct PaywallView: View {
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.title2)
-                            .foregroundStyle(.white.opacity(0.85))
+                            .foregroundStyle(Theme.textPrimary)
                     }
                 }
             }
@@ -84,7 +83,7 @@ struct PaywallView: View {
                 .shadow(color: Theme.gold.opacity(0.5), radius: 20, y: 6)
             Image(systemName: "star.fill")
                 .font(.system(size: 40, weight: .black))
-                .foregroundStyle(.black)
+                .foregroundStyle(Theme.onAccent)
         }
         .padding(.top, 8)
     }
@@ -111,10 +110,10 @@ struct PaywallView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.textPrimary)
                 Text(subtitle)
                     .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.65))
+                    .foregroundStyle(Theme.textSecondary)
             }
         }
     }
@@ -122,7 +121,7 @@ struct PaywallView: View {
     @ViewBuilder
     private var planPicker: some View {
         if subscriptions.products.isEmpty {
-            ProgressView().tint(.white.opacity(0.6)).padding(.vertical, 20)
+            ProgressView().tint(Theme.textSecondary).padding(.vertical, 20)
         } else {
             VStack(spacing: 10) {
                 ForEach([PremiumProduct.annual, .monthly], id: \.self) { plan in
@@ -145,23 +144,23 @@ struct PaywallView: View {
                     .foregroundStyle(isSelected ? Theme.gold : .white.opacity(0.3))
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
-                        Text(plan.planName).font(.headline).foregroundStyle(.white)
+                        Text(plan.planName).font(.headline).foregroundStyle(Theme.textPrimary)
                         if plan == .annual, let pct = savingsPercent {
                             Text("SAVE \(pct)%")
                                 .font(.caption2.weight(.heavy))
-                                .foregroundStyle(.black)
+                                .foregroundStyle(Theme.onAccent)
                                 .padding(.horizontal, 6).padding(.vertical, 2)
                                 .background(Theme.gold, in: Capsule())
                         }
                     }
                     if let product {
                         Text("\(product.displayPrice) / \(plan.periodLabel)")
-                            .font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                            .font(.subheadline).foregroundStyle(Theme.textPrimary)
                         if let trial = trialText(plan) {
                             Text(trial).font(.caption.weight(.semibold)).foregroundStyle(Theme.gold)
                         }
                     } else {
-                        Text("—").foregroundStyle(.white.opacity(0.4))
+                        Text("—").foregroundStyle(Theme.textTertiary)
                     }
                 }
                 Spacer()
@@ -171,7 +170,7 @@ struct PaywallView: View {
                         in: RoundedRectangle(cornerRadius: 14))
             .overlay(
                 RoundedRectangle(cornerRadius: 14)
-                    .stroke(isSelected ? Theme.gold : .white.opacity(0.08), lineWidth: isSelected ? 2 : 1)
+                    .stroke(isSelected ? Theme.gold : Theme.divider, lineWidth: isSelected ? 2 : 1)
             )
         }
         .buttonStyle(PressableButtonStyle())
@@ -227,7 +226,7 @@ struct PaywallView: View {
                                startPoint: .leading, endPoint: .trailing),
                 in: RoundedRectangle(cornerRadius: 12)
             )
-            .foregroundStyle(.black)
+            .foregroundStyle(Theme.onAccent)
         }
         .buttonStyle(PressableButtonStyle())
         .disabled(subscriptions.isPurchasing || subscriptions.product(for: selectedPlan) == nil)
@@ -250,7 +249,7 @@ struct PaywallView: View {
     private var legalLinks: some View {
         HStack(spacing: 14) {
             Link("Terms of Use", destination: Config.termsOfUseURL)
-            Text("·").foregroundStyle(.white.opacity(0.3))
+            Text("·").foregroundStyle(Theme.textTertiary)
             Link("Privacy Policy", destination: Config.privacyPolicyURL)
         }
         .font(.caption.weight(.semibold))
@@ -260,7 +259,7 @@ struct PaywallView: View {
     private var legalFooter: some View {
         Text("Any free trial converts to a paid subscription unless cancelled at least 24 hours before it ends. Payment is charged to your Apple ID at confirmation of purchase. Subscriptions auto-renew unless auto-renew is turned off at least 24 hours before the end of the current period. Manage or cancel in Settings ▸ Apple ID ▸ Subscriptions.")
             .font(.caption2)
-            .foregroundStyle(.white.opacity(0.5))
+            .foregroundStyle(Theme.textSecondary)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 32)
     }
