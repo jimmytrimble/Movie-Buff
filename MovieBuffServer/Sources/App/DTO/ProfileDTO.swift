@@ -56,6 +56,7 @@ struct ProfileRatingDTO: Content {
 struct UpdateProfileInfoRequest: Content {
     let bio: String?
     let name: String?
+    let interests: [String]?
     let isPublic: Bool?
     let savedVisibility: String?
     let commentsVisibility: String?

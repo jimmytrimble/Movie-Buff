@@ -61,6 +61,32 @@ enum ProfileTab: String, CaseIterable {
     case ratings = "Ratings"
 }
 
+/// Permanent top-right toolbar button that opens the current user's profile as a sheet.
+/// Replaces the old Profile tab so the slot can be used by Theaters.
+struct ProfileToolbarButton: View {
+    @Environment(AuthStore.self) private var auth
+    @Environment(NotificationsStore.self) private var notifications
+    @State private var showing = false
+
+    var body: some View {
+        Button { showing = true } label: {
+            ZStack(alignment: .topTrailing) {
+                ProfileAvatar(
+                    imageData: auth.user?.avatarImageData,
+                    label: auth.user?.displayName ?? "You",
+                    size: 30
+                )
+                if notifications.incomingRequestCount > 0 {
+                    Circle().fill(Color.red).frame(width: 10, height: 10)
+                        .overlay(Circle().stroke(Theme.background, lineWidth: 1.5))
+                        .offset(x: 3, y: -3)
+                }
+            }
+        }
+        .sheet(isPresented: $showing) { ProfileView() }
+    }
+}
+
 // MARK: - Signed-in user's own profile
 
 struct ProfileView: View {
@@ -69,8 +95,6 @@ struct ProfileView: View {
     @Environment(SubscriptionStore.self) private var subscriptions
     @Environment(\.dismiss) private var dismiss
 
-    @State private var showingMessages = false
-    @State private var messagesUnread = 0
     @State private var profile: ProfileDTO?
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -90,11 +114,6 @@ struct ProfileView: View {
     @State private var selectedTab: ProfileTab = .saved
 
     private let service = ProfileService()
-    private let messageService = MessageService()
-
-    private func refreshMessagesUnread() async {
-        if auth.isPremium { messagesUnread = (try? await messageService.unreadCount()) ?? 0 }
-    }
 
     var body: some View {
         NavigationStack {
@@ -123,12 +142,11 @@ struct ProfileView: View {
             .toolbarBackground(Theme.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { showingMessages = true } label: {
-                        MessagesIconLabel(unread: messagesUnread)
-                    }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                        .foregroundStyle(Theme.accent)
                 }
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink {
                         FriendsView()
                     } label: {
@@ -165,12 +183,7 @@ struct ProfileView: View {
             .navigationDestination(for: MovieSummary.self) { movie in
                 MovieDetailView(imdbID: movie.imdbID)
             }
-            .sheet(isPresented: $showingMessages, onDismiss: { Task { await refreshMessagesUnread() } }) {
-                MessagesView()
-                    .environment(auth)
-                    .environment(subscriptions)
-            }
-            .task { await load(); await refreshMessagesUnread() }
+            .task { await load() }
         }
     }
 
@@ -762,7 +775,7 @@ struct AccountSettingsView: View {
                     }
 
                     if let successMessage { banner(text: successMessage, color: .green) }
-                    if let errorMessage { banner(text: errorMessage, color: .red) }
+                    if let errorMessage { banner(text: errorMessage, color: .orange) }
 
                     signOutButton.padding(.top, 8)
 
@@ -865,7 +878,7 @@ struct AccountSettingsView: View {
     private func hint(_ text: String) -> some View {
         Text(text)
             .font(.caption)
-            .foregroundStyle(.red.opacity(0.9))
+            .foregroundStyle(Theme.textSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -958,7 +971,7 @@ struct PasswordResetSheet: View {
                         case .code:  codeStep
                         }
                         if let infoMessage { banner(text: infoMessage, color: .green) }
-                        if let errorMessage { banner(text: errorMessage, color: .red) }
+                        if let errorMessage { banner(text: errorMessage, color: .orange) }
                     }
                     .padding()
                 }

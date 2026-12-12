@@ -184,7 +184,7 @@ struct WatchPartyBuilderView: View {
                         }
 
                         if let errorMessage {
-                            Text(errorMessage).font(.footnote).foregroundStyle(.red)
+                            Text(errorMessage).font(.footnote).foregroundStyle(Theme.textSecondary)
                         }
                     }
                     .padding()
@@ -476,7 +476,7 @@ struct WatchPartyInvitePeopleSheet: View {
                         )
                         .environment(notifications)
                         if let errorMessage {
-                            Text(errorMessage).font(.footnote).foregroundStyle(.red)
+                            Text(errorMessage).font(.footnote).foregroundStyle(Theme.textSecondary)
                         }
                     }
                     .padding()
@@ -561,7 +561,7 @@ struct WatchPartyLobbyView: View {
                     header
                     participantList
                     if let errorMessage {
-                        Text(errorMessage).font(.footnote).foregroundStyle(.red)
+                        Text(errorMessage).font(.footnote).foregroundStyle(Theme.textSecondary)
                     }
                     actions
                 }
@@ -786,7 +786,7 @@ struct WatchPartySwipeView: View {
                     exhaustedView
                 }
                 if let errorMessage {
-                    Text(errorMessage).font(.footnote).foregroundStyle(.red).padding()
+                    Text(errorMessage).font(.footnote).foregroundStyle(Theme.textSecondary).padding()
                 }
             }
             .padding()

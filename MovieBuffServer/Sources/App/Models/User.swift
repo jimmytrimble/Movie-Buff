@@ -12,6 +12,9 @@ final class User: Model, @unchecked Sendable {
     /// Optional real name, settable at signup and in the profile editor. Searchable
     /// alongside `displayName`; never required.
     @OptionalField(key: "name") var name: String?
+    /// Comma-separated movie/TV interest tags (genres & franchises) chosen at signup
+    /// and editable in the profile. Used to suggest communities to join.
+    @OptionalField(key: "interests") var interests: String?
     @Timestamp(key: "created_at", on: .create) var createdAt: Date?
 
     // Subscription state — provider-agnostic. `subscriptionProvider` distinguishes

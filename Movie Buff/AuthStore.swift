@@ -119,19 +119,19 @@ final class AuthStore {
             let response = try await authService.login(identifier: identifier, password: password)
             await apply(response)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 
-    func register(email: String, password: String, displayName: String, name: String?) async {
+    func register(email: String, password: String, displayName: String, name: String?, interests: [String]?) async {
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
         do {
-            let response = try await authService.register(email: email, password: password, displayName: displayName, name: name)
+            let response = try await authService.register(email: email, password: password, displayName: displayName, name: name, interests: interests)
             await apply(response)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 

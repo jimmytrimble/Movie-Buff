@@ -5,6 +5,7 @@ struct User: Codable, Identifiable, Hashable {
     let email: String
     let displayName: String?
     var name: String?
+    var interests: [String]?
     let isPremium: Bool?
     let subscriptionExpiresAt: Date?
     let subscriptionProvider: String?
@@ -39,6 +40,25 @@ struct RegisterRequest: Codable {
     let password: String
     let displayName: String
     let name: String?
+    let interests: [String]?
+}
+
+// MARK: - Communities
+
+struct CommunityDTO: Codable, Identifiable, Hashable {
+    let id: UUID
+    let name: String
+    let slug: String
+    let description: String
+    let category: String
+    let coverColorHex: String
+    let isOfficial: Bool
+    let status: String
+    let guidelines: String
+    let memberCount: Int
+    let isMember: Bool
+    let myRole: String?
+    let hasAcceptedGuidelines: Bool
 }
 
 struct AuthResponse: Codable {
@@ -82,6 +102,7 @@ struct UserDTO: Codable, Identifiable, Hashable {
     let email: String
     let displayName: String?
     let name: String?
+    var interests: [String]?
     var bio: String?
     var isPublic: Bool?
     var avatarBase64: String?
@@ -598,6 +619,7 @@ struct ProfileRatingDTO: Codable, Identifiable, Hashable {
 struct UpdateProfileInfoRequest: Codable {
     let bio: String?
     let name: String?
+    let interests: [String]?
     let isPublic: Bool?
     let savedVisibility: String?
     let commentsVisibility: String?

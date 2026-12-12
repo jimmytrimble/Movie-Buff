@@ -6,6 +6,8 @@ struct RegisterRequest: Content {
     let displayName: String
     /// Optional real name chosen at sign-up.
     let name: String?
+    /// Optional movie/TV interest tags chosen at sign-up (drives community suggestions).
+    let interests: [String]?
 }
 
 extension RegisterRequest: Validatable {
@@ -27,6 +29,7 @@ struct UserDTO: Content {
     let email: String
     let displayName: String
     let name: String?
+    let interests: [String]
     let isPremium: Bool
     let subscriptionExpiresAt: Date?
     let subscriptionProvider: String?
@@ -45,6 +48,7 @@ struct UserDTO: Content {
         self.email = user.email
         self.displayName = user.displayName
         self.name = user.name
+        self.interests = InterestTags.parse(user.interests)
         self.isPremium = user.isPremium
         self.subscriptionExpiresAt = user.subscriptionExpiresAt
         self.subscriptionProvider = user.subscriptionProvider

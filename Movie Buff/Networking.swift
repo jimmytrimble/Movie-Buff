@@ -190,11 +190,11 @@ struct AuthService {
 
     init(client: APIClient = .shared) { self.client = client }
 
-    func register(email: String, password: String, displayName: String, name: String?) async throws -> AuthResponse {
+    func register(email: String, password: String, displayName: String, name: String?, interests: [String]?) async throws -> AuthResponse {
         try await client.request(
             path: "/auth/register",
             method: "POST",
-            body: RegisterRequest(email: email, password: password, displayName: displayName, name: name)
+            body: RegisterRequest(email: email, password: password, displayName: displayName, name: name, interests: interests)
         )
     }
 
@@ -681,6 +681,7 @@ struct ProfileService {
     func updateInfo(
         bio: String? = nil,
         name: String? = nil,
+        interests: [String]? = nil,
         isPublic: Bool? = nil,
         savedVisibility: String? = nil,
         commentsVisibility: String? = nil,
@@ -692,6 +693,7 @@ struct ProfileService {
             body: UpdateProfileInfoRequest(
                 bio: bio,
                 name: name,
+                interests: interests,
                 isPublic: isPublic,
                 savedVisibility: savedVisibility,
                 commentsVisibility: commentsVisibility,
@@ -776,6 +778,44 @@ struct MessageService {
             method: "POST",
             body: SendMessageRequest(body: body, movie: movie),
             authorized: true
+        )
+    }
+}
+
+// MARK: - Communities
+
+final class CommunityService {
+    private let client: APIClient
+    init(client: APIClient = .shared) { self.client = client }
+
+    func list(category: String? = nil, query: String? = nil) async throws -> [CommunityDTO] {
+        var items: [URLQueryItem] = []
+        if let category, !category.isEmpty { items.append(URLQueryItem(name: "category", value: category)) }
+        if let query, !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
+        return try await client.request(path: "/communities", query: items, authorized: true)
+    }
+
+    func suggested() async throws -> [CommunityDTO] {
+        try await client.request(path: "/communities/suggested", authorized: true)
+    }
+
+    func get(_ id: UUID) async throws -> CommunityDTO {
+        try await client.request(path: "/communities/\(id.uuidString)", authorized: true)
+    }
+
+    func join(_ id: UUID) async throws -> CommunityDTO {
+        try await client.request(path: "/communities/\(id.uuidString)/join", method: "POST", authorized: true)
+    }
+
+    func leave(_ id: UUID) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/communities/\(id.uuidString)/leave", method: "POST", authorized: true
+        )
+    }
+
+    func acceptGuidelines(_ id: UUID) async throws -> CommunityDTO {
+        try await client.request(
+            path: "/communities/\(id.uuidString)/accept-guidelines", method: "POST", authorized: true
         )
     }
 }

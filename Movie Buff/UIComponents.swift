@@ -51,6 +51,75 @@ extension AppThemeMode {
     static func current(_ raw: String) -> AppThemeMode { AppThemeMode(rawValue: raw) ?? .system }
 }
 
+/// Movie/TV interest tags offered at sign-up and in the profile editor. These align with
+/// seeded communities so the "Theaters" tab can suggest groups to join.
+enum InterestOptions {
+    static let all: [String] = [
+        "Action", "Comedy", "Horror", "Sci-Fi", "Thriller", "Romance", "Rom-Coms",
+        "Anime", "Fantasy", "Documentary", "Marvel", "Star Wars",
+        "Hunger Games", "Silo", "Indie", "Classics",
+    ]
+}
+
+/// A wrapping flow layout (left-to-right, wraps to new rows), for chip clusters.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, maxRowWidth: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x + size.width > maxWidth, x > 0 {
+                maxRowWidth = max(maxRowWidth, x - spacing)
+                x = 0; y += rowHeight + spacing; rowHeight = 0
+            }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        maxRowWidth = max(maxRowWidth, x - spacing)
+        return CGSize(width: min(maxRowWidth, maxWidth), height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x + size.width > bounds.maxX, x > bounds.minX {
+                x = bounds.minX; y += rowHeight + spacing; rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
+/// A wrapping grid of toggleable chips for multi-select (interests, etc.).
+struct SelectableChips: View {
+    let options: [String]
+    @Binding var selected: Set<String>
+
+    var body: some View {
+        FlowLayout(spacing: 8) {
+            ForEach(options, id: \.self) { option in
+                let isOn = selected.contains(option)
+                Button {
+                    if isOn { selected.remove(option) } else { selected.insert(option) }
+                } label: {
+                    Text(option)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(isOn ? Theme.onAccent : Theme.textPrimary)
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(isOn ? Theme.accent : Theme.fill, in: Capsule())
+                        .overlay(Capsule().stroke(isOn ? Color.clear : Theme.divider, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
 /// Card container: surface fill, hairline border, and a soft lift shadow. The caller
 /// supplies internal padding. Uses continuous (squircle) corners for a softer feel.
 struct CardStyle: ViewModifier {

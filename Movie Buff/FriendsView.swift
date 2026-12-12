@@ -151,7 +151,7 @@ struct FriendsView: View {
                         banner(text: infoMessage, color: .green)
                     }
                     if let errorMessage {
-                        banner(text: errorMessage, color: .red)
+                        banner(text: errorMessage, color: .orange)
                     }
 
                     if !notifications.watchParties.isEmpty, let uid = auth.user?.id {
@@ -753,7 +753,7 @@ struct FriendMoviesView: View {
                     .padding()
                 }
                 if let errorMessage {
-                    Text(errorMessage).foregroundStyle(.red).padding()
+                    Text(errorMessage).foregroundStyle(Theme.textSecondary).padding()
                 }
             }
         }
@@ -829,7 +829,7 @@ struct NotificationsInboxView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 22) {
                             if let errorMessage {
-                                Text(errorMessage).font(.footnote).foregroundStyle(.red)
+                                Text(errorMessage).font(.footnote).foregroundStyle(Theme.textSecondary)
                             }
                             if !notifications.incomingRequests.isEmpty { requestsSection }
                             if !notifications.watchParties.isEmpty { partiesSection }
@@ -1092,7 +1092,7 @@ struct ShareMovieSheet: View {
                             Text(successMessage).foregroundStyle(.green).padding(.horizontal)
                         }
                         if let errorMessage {
-                            Text(errorMessage).foregroundStyle(.red).padding(.horizontal)
+                            Text(errorMessage).foregroundStyle(Theme.textSecondary).padding(.horizontal)
                         }
                     }
                     .padding(.vertical)

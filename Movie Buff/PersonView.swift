@@ -54,7 +54,7 @@ struct PersonView: View {
                             .padding(.top, 40)
                     } else if let errorMessage {
                         Text(errorMessage)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(Theme.textSecondary)
                             .font(.footnote)
                             .padding(.horizontal)
                     } else if credits.isEmpty {

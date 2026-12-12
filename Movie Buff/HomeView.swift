@@ -153,11 +153,10 @@ struct HomeView: View {
                 .toolbarBackground(Theme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
                 .badge(notifications.watchPartyInviteCount)
-            ProfileView()
-                .tabItem { Label("Profile", systemImage: "person.crop.circle") }
+            NavigationStack { TheatersView() }
+                .tabItem { Label("Theaters", systemImage: "theatermasks.fill") }
                 .toolbarBackground(Theme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
-                .badge(notifications.incomingRequestCount)
         }
         .tint(Theme.accent)
         .environment(notifications)
@@ -417,6 +416,9 @@ struct BrowseView: View {
                     .resizable()
                     .scaledToFit()
                     .frame(height: 100)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                ProfileToolbarButton()
             }
         }
         .sheet(isPresented: $showingMessages, onDismiss: { Task { await refreshMessagesUnread() } }) {
@@ -981,7 +983,7 @@ struct SavedView: View {
                     }
                 }
                 if let error = errorMessage {
-                    Text(error).foregroundStyle(.red).padding()
+                    Text(error).foregroundStyle(Theme.textSecondary).padding()
                 }
             }
         }

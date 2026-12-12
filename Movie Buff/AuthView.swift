@@ -30,6 +30,7 @@ struct AuthView: View {
     @State private var email = ""
     @State private var displayName = ""
     @State private var name = ""
+    @State private var selectedInterests: Set<String> = []
     @State private var password = ""
     @State private var confirmPassword = ""
     @State private var showingResetSheet = false
@@ -64,10 +65,12 @@ struct AuthView: View {
                         .padding(.top, 104)
                     fields
                     if let error = auth.errorMessage {
-                        Text(error)
+                        Label(error, systemImage: "exclamationmark.circle")
                             .font(.footnote)
-                            .foregroundStyle(.red.opacity(0.9))
-                            .multilineTextAlignment(.center)
+                            .foregroundStyle(Theme.textPrimary)
+                            .padding(10)
+                            .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10))
+                            .multilineTextAlignment(.leading)
                     }
                     primaryButton
                     secondaryLinks
@@ -162,6 +165,16 @@ struct AuthView: View {
                         .textInputAutocapitalization(.words)
                         #endif
                 }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("What do you like to watch?")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                    Text("Pick a few — we'll suggest communities to join.")
+                        .font(.caption2)
+                        .foregroundStyle(Theme.textTertiary)
+                    SelectableChips(options: InterestOptions.all, selected: $selectedInterests)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 inputRow(icon: "person.fill") {
                     TextField("", text: $loginIdentifier,
@@ -301,7 +314,7 @@ struct AuthView: View {
         .background(Theme.fill, in: RoundedRectangle(cornerRadius: 14))
         .overlay(
             RoundedRectangle(cornerRadius: 14)
-                .stroke(error ? Color.red.opacity(0.7) : Color.white.opacity(0.12), lineWidth: 1)
+                .stroke(error ? Color.orange.opacity(0.6) : Theme.divider, lineWidth: 1)
         )
     }
 
@@ -312,7 +325,7 @@ struct AuthView: View {
     private func hint(_ text: String) -> some View {
         Text(text)
             .font(.caption)
-            .foregroundStyle(.red.opacity(0.9))
+            .foregroundStyle(Theme.textSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -323,7 +336,8 @@ struct AuthView: View {
                 email: email.trimmingCharacters(in: .whitespacesAndNewlines),
                 password: password,
                 displayName: trimmedDisplayName,
-                name: trimmedName.isEmpty ? nil : trimmedName
+                name: trimmedName.isEmpty ? nil : trimmedName,
+                interests: selectedInterests.isEmpty ? nil : Array(selectedInterests)
             )
         } else {
             await auth.login(

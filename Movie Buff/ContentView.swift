@@ -25,6 +25,8 @@ struct ContentView: View {
         }
         .environment(auth)
         .environment(subscriptions)
+        .toastOverlay()
+        .environment(Toasts.shared)
         .preferredColorScheme(themeScheme)
         #if os(iOS)
         // `.preferredColorScheme` doesn't reach presented sheets, so the settings

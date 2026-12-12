@@ -33,7 +33,7 @@ struct PaywallView: View {
                         if let error = subscriptions.errorMessage {
                             Text(error)
                                 .font(.footnote)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(Theme.textSecondary)
                                 .multilineTextAlignment(.center)
                                 .padding(.horizontal, 24)
                         }

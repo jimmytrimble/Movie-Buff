@@ -47,6 +47,9 @@ struct ProfileController: RouteCollection {
             }
             user.name = trimmed.isEmpty ? nil : trimmed
         }
+        if let interests = body.interests {
+            user.interests = InterestTags.serialize(interests)
+        }
         if let isPublic = body.isPublic {
             user.isPublic = isPublic
         }
