@@ -45,6 +45,12 @@ struct RegisterRequest: Codable {
 
 // MARK: - Communities
 
+struct CommunityReportRequest: Codable {
+    let reason: String
+    let targetType: String?
+    let targetUserID: UUID?
+}
+
 struct CommunityDTO: Codable, Identifiable, Hashable {
     let id: UUID
     let name: String
@@ -60,6 +66,32 @@ struct CommunityDTO: Codable, Identifiable, Hashable {
     let isMember: Bool
     let myRole: String?
     let hasAcceptedGuidelines: Bool
+}
+
+// MARK: - Audio rooms
+
+struct CommunityRoomDTO: Codable, Identifiable, Hashable {
+    let id: UUID
+    let title: String
+    let status: String
+    let hostID: UUID
+    let hostName: String
+    let isHost: Bool
+}
+
+struct CreateRoomRequest: Codable {
+    let title: String
+}
+
+/// Everything needed to connect to LiveKit for a room.
+struct JoinRoomResponse: Codable, Identifiable {
+    let roomID: UUID
+    let title: String
+    let serverURL: String
+    let token: String
+    let canPublish: Bool
+
+    var id: UUID { roomID }
 }
 
 struct AuthResponse: Codable {

@@ -818,4 +818,44 @@ final class CommunityService {
             path: "/communities/\(id.uuidString)/accept-guidelines", method: "POST", authorized: true
         )
     }
+
+    func report(_ id: UUID, reason: String, targetType: String? = nil, targetUserID: UUID? = nil) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/communities/\(id.uuidString)/report",
+            method: "POST",
+            body: CommunityReportRequest(reason: reason, targetType: targetType, targetUserID: targetUserID),
+            authorized: true
+        )
+    }
+
+    // MARK: - Audio rooms
+
+    func listRooms(_ communityID: UUID) async throws -> [CommunityRoomDTO] {
+        try await client.request(path: "/communities/\(communityID.uuidString)/rooms", authorized: true)
+    }
+
+    func createRoom(_ communityID: UUID, title: String) async throws -> JoinRoomResponse {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/rooms",
+            method: "POST",
+            body: CreateRoomRequest(title: title),
+            authorized: true
+        )
+    }
+
+    func joinRoom(_ communityID: UUID, roomID: UUID) async throws -> JoinRoomResponse {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/rooms/\(roomID.uuidString)/join",
+            method: "POST",
+            authorized: true
+        )
+    }
+
+    func endRoom(_ communityID: UUID, roomID: UUID) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/communities/\(communityID.uuidString)/rooms/\(roomID.uuidString)/end",
+            method: "POST",
+            authorized: true
+        )
+    }
 }

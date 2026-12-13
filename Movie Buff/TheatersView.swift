@@ -243,9 +243,19 @@ private struct CommunityRow: View {
 struct CommunityDetailView: View {
     let community: CommunityDTO
 
+    @Environment(AuthStore.self) private var auth
+
     @State private var current: CommunityDTO
     @State private var isWorking = false
     @State private var showingLeaveConfirm = false
+    @State private var showingJoinGuidelines = false
+    @State private var showingReport = false
+
+    @State private var rooms: [CommunityRoomDTO] = []
+    @State private var showingCreateRoom = false
+    @State private var showingPaywall = false
+    @State private var activeRoom: JoinRoomResponse?
+    @State private var activeRoomIsHost = false
 
     private let service = CommunityService()
 
@@ -259,6 +269,9 @@ struct CommunityDetailView: View {
             VStack(alignment: .leading, spacing: 18) {
                 banner
                 joinButton
+                if current.isMember {
+                    roomsSection
+                }
                 section(title: "About") {
                     Text(current.description).font(.subheadline).foregroundStyle(Theme.textPrimary)
                 }
@@ -276,11 +289,94 @@ struct CommunityDetailView: View {
         #endif
         .toolbarBackground(Theme.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button {
+                        showingReport = true
+                    } label: {
+                        Label("Report community", systemImage: "flag")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle").foregroundStyle(Theme.accent)
+                }
+            }
+        }
         .confirmationDialog("Leave \(current.name)?", isPresented: $showingLeaveConfirm, titleVisibility: .visible) {
             Button("Leave", role: .destructive) { Task { await setMembership(join: false) } }
             Button("Cancel", role: .cancel) {}
         }
-        .task { await refresh() }
+        .sheet(isPresented: $showingJoinGuidelines) {
+            CommunityGuidelinesSheet(community: current) {
+                await agreeAndJoin()
+            }
+        }
+        .sheet(isPresented: $showingReport) {
+            CommunityReportSheet(communityName: current.name) { reason in
+                await submitReport(reason)
+            }
+        }
+        .sheet(isPresented: $showingCreateRoom) {
+            CreateRoomSheet { title in await createRoom(title) }
+        }
+        .sheet(isPresented: $showingPaywall) {
+            PaywallView(reason: "Audio rooms are a Premium feature.")
+        }
+        .fullScreenCover(item: $activeRoom) { room in
+            AudioRoomView(
+                communityID: current.id,
+                communityName: current.name,
+                join: room,
+                isHost: activeRoomIsHost,
+                onClose: { Task { await loadRooms() } }
+            )
+        }
+        .task {
+            await refresh()
+            await loadRooms()
+        }
+    }
+
+    // MARK: - Audio rooms
+
+    private var roomsSection: some View {
+        section(title: "Live audio rooms") {
+            VStack(alignment: .leading, spacing: 10) {
+                if rooms.isEmpty {
+                    Text("No rooms are live right now. Start one to talk and watch together.")
+                        .font(.caption).foregroundStyle(Theme.textSecondary)
+                } else {
+                    ForEach(rooms) { room in
+                        Button { startJoin(room) } label: {
+                            HStack(spacing: 12) {
+                                ZStack {
+                                    Circle().fill(Theme.accentGradient).frame(width: 40, height: 40)
+                                    Image(systemName: "waveform").font(.headline).foregroundStyle(Theme.onAccent)
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(room.title).font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(Theme.textPrimary)
+                                    Text("Hosted by \(room.hostName)").font(.caption).foregroundStyle(Theme.textSecondary)
+                                }
+                                Spacer()
+                                Label("LIVE", systemImage: "dot.radiowaves.left.and.right")
+                                    .font(.caption2.weight(.bold)).foregroundStyle(Theme.accent)
+                            }
+                            .flatListRow(inset: 0)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Button { startCreateRoom() } label: {
+                    Label("Start a room", systemImage: "mic.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity).padding(.vertical, 11)
+                        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .foregroundStyle(Theme.textPrimary)
+                }
+                .buttonStyle(PressableButtonStyle())
+            }
+        }
     }
 
     private var banner: some View {
@@ -314,7 +410,7 @@ struct CommunityDetailView: View {
             .buttonStyle(PressableButtonStyle())
             .disabled(isWorking)
         } else {
-            Button { Task { await setMembership(join: true) } } label: {
+            Button { showingJoinGuidelines = true } label: {
                 Group {
                     if isWorking { ProgressView().tint(Theme.onAccent) }
                     else { Label("Join", systemImage: "plus") }
@@ -369,6 +465,183 @@ struct CommunityDetailView: View {
             Toasts.shared.showError(error)
         }
     }
+
+    /// Join + record guidelines acceptance in one step (required before participating).
+    private func agreeAndJoin() async {
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            _ = try await service.join(current.id)
+            current = try await service.acceptGuidelines(current.id)
+            Haptics.success()
+        } catch {
+            Toasts.shared.showError(error)
+        }
+    }
+
+    private func submitReport(_ reason: String) async {
+        do {
+            try await service.report(current.id, reason: reason, targetType: "community")
+            Toasts.shared.show("Thanks — your report was sent to our team.", icon: "checkmark.circle.fill")
+        } catch {
+            Toasts.shared.showError(error)
+        }
+    }
+
+    private func loadRooms() async {
+        guard current.isMember else { return }
+        rooms = (try? await service.listRooms(current.id)) ?? []
+    }
+
+    private func startCreateRoom() {
+        guard auth.isPremium else { showingPaywall = true; return }
+        showingCreateRoom = true
+    }
+
+    private func startJoin(_ room: CommunityRoomDTO) {
+        guard auth.isPremium else { showingPaywall = true; return }
+        Task {
+            do {
+                let join = try await service.joinRoom(current.id, roomID: room.id)
+                activeRoomIsHost = room.isHost
+                activeRoom = join
+            } catch {
+                Toasts.shared.showError(error)
+            }
+        }
+    }
+
+    private func createRoom(_ title: String) async {
+        do {
+            let join = try await service.createRoom(current.id, title: title)
+            activeRoomIsHost = true
+            activeRoom = join
+        } catch {
+            Toasts.shared.showError(error)
+        }
+    }
+}
+
+// MARK: - Guidelines & report sheets
+
+/// Shown when joining a community — the member must accept the guidelines to continue.
+private struct CommunityGuidelinesSheet: View {
+    let community: CommunityDTO
+    let onAgree: () async -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var isWorking = false
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.backgroundGradient.ignoresSafeArea()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Before you join \(community.name)")
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(Theme.textPrimary)
+                        Text("By joining, you agree to keep this a safe, respectful space and to follow the community guidelines:")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.textSecondary)
+                        Text(community.guidelines)
+                            .font(.callout)
+                            .foregroundStyle(Theme.textPrimary)
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
+                    }
+                    .padding()
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button {
+                    Task {
+                        isWorking = true
+                        await onAgree()
+                        isWorking = false
+                        dismiss()
+                    }
+                } label: {
+                    Group {
+                        if isWorking { ProgressView().tint(Theme.onAccent) }
+                        else { Text("Agree & Join") }
+                    }
+                    .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 14)
+                    .background(Theme.accentGradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .foregroundStyle(Theme.onAccent)
+                }
+                .buttonStyle(PressableButtonStyle())
+                .disabled(isWorking)
+                .padding()
+                .background(.ultraThinMaterial)
+            }
+            .navigationTitle("Community Guidelines")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }.foregroundStyle(Theme.textSecondary)
+                }
+            }
+        }
+    }
+}
+
+/// Reason picker for reporting a community.
+private struct CommunityReportSheet: View {
+    let communityName: String
+    let onSubmit: (String) async -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    private let reasons = [
+        "Hate speech or harassment",
+        "Sexual or explicit content",
+        "Violence or dangerous content",
+        "Spam or scams",
+        "Misinformation",
+        "Other",
+    ]
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.backgroundGradient.ignoresSafeArea()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Why are you reporting \(communityName)?")
+                            .font(.subheadline).foregroundStyle(Theme.textSecondary)
+                            .padding(.bottom, 4)
+                        ForEach(reasons, id: \.self) { reason in
+                            Button {
+                                Task { await onSubmit(reason); dismiss() }
+                            } label: {
+                                HStack {
+                                    Text(reason).foregroundStyle(Theme.textPrimary).font(.subheadline)
+                                    Spacer()
+                                    Image(systemName: "chevron.right").foregroundStyle(Theme.textTertiary).font(.caption)
+                                }
+                                .flatListRow(inset: 0)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding()
+                }
+            }
+            .navigationTitle("Report community")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }.foregroundStyle(Theme.textSecondary)
+                }
+            }
+        }
+    }
 }
 
 // MARK: - Community artwork
@@ -416,6 +689,177 @@ enum CommunityArt {
             colors: [Color(communityHex: hex, scale: 1.08), Color(communityHex: hex, scale: 0.62)],
             startPoint: .topLeading, endPoint: .bottomTrailing
         )
+    }
+}
+
+// MARK: - Audio rooms
+
+/// Name a new audio room before going live.
+private struct CreateRoomSheet: View {
+    let onCreate: (String) async -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var title = ""
+    @State private var isWorking = false
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.backgroundGradient.ignoresSafeArea()
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Start a live audio room where members can hop in to talk and watch together.")
+                        .font(.subheadline).foregroundStyle(Theme.textSecondary)
+                    TextField("Room title", text: $title)
+                        .textFieldStyle(.plain)
+                        .padding(14)
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
+                        .foregroundStyle(Theme.textPrimary)
+                    Spacer()
+                }
+                .padding()
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button {
+                    Task {
+                        isWorking = true
+                        await onCreate(title.trimmingCharacters(in: .whitespacesAndNewlines))
+                        isWorking = false
+                        dismiss()
+                    }
+                } label: {
+                    Group {
+                        if isWorking { ProgressView().tint(Theme.onAccent) }
+                        else { Label("Go live", systemImage: "mic.fill") }
+                    }
+                    .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 14)
+                    .background(Theme.accentGradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .foregroundStyle(Theme.onAccent)
+                }
+                .buttonStyle(PressableButtonStyle())
+                .disabled(isWorking || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .padding()
+                .background(.ultraThinMaterial)
+            }
+            .navigationTitle("New audio room")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }.foregroundStyle(Theme.textSecondary)
+                }
+            }
+        }
+    }
+}
+
+/// Live audio room screen. The server has already minted a LiveKit token (`join`); this
+/// view owns the in-room UI + controls. Hooking up the live audio engine (connecting to
+/// `join.serverURL` with `join.token`) happens once the LiveKit Swift SDK is added to the
+/// project — see `LiveKitRoomController` TODO below.
+private struct AudioRoomView: View {
+    let communityID: UUID
+    let communityName: String
+    let join: JoinRoomResponse
+    let isHost: Bool
+    let onClose: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var isMuted = false
+    @State private var isEnding = false
+
+    private let service = CommunityService()
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color.black, Theme.accent.opacity(0.25), Color.black],
+                startPoint: .top, endPoint: .bottom
+            ).ignoresSafeArea()
+
+            VStack(spacing: 24) {
+                header
+                Spacer()
+                selfTile
+                Text("Connecting live audio…")
+                    .font(.caption).foregroundStyle(.white.opacity(0.6))
+                Spacer()
+                controls
+            }
+            .padding()
+        }
+        .task { await connect() }
+    }
+
+    private var header: some View {
+        VStack(spacing: 4) {
+            Text(join.title).font(.title2.weight(.bold)).foregroundStyle(.white)
+            Text(communityName).font(.caption).foregroundStyle(.white.opacity(0.7))
+        }
+        .padding(.top, 8)
+    }
+
+    private var selfTile: some View {
+        VStack(spacing: 10) {
+            ZStack {
+                Circle().fill(Theme.accentGradient).frame(width: 96, height: 96)
+                Image(systemName: isMuted ? "mic.slash.fill" : "waveform")
+                    .font(.largeTitle).foregroundStyle(Theme.onAccent)
+            }
+            Text(isHost ? "You (host)" : "You")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+        }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 28) {
+            Button {
+                isMuted.toggle()
+                Haptics.light()
+                // TODO(LiveKit): room.localParticipant.setMicrophone(enabled: !isMuted)
+            } label: {
+                controlIcon(isMuted ? "mic.slash.fill" : "mic.fill", tint: isMuted ? .white : Theme.onAccent,
+                            bg: isMuted ? Color.white.opacity(0.15) : Theme.accent)
+            }
+
+            Button { leave() } label: {
+                VStack(spacing: 6) {
+                    controlIcon("phone.down.fill", tint: .white, bg: Color.red.opacity(0.85))
+                    Text(isHost ? "End" : "Leave").font(.caption).foregroundStyle(.white.opacity(0.8))
+                }
+            }
+            .disabled(isEnding)
+        }
+        .padding(.bottom, 12)
+    }
+
+    private func controlIcon(_ name: String, tint: Color, bg: Color) -> some View {
+        Image(systemName: name)
+            .font(.title2).foregroundStyle(tint)
+            .frame(width: 64, height: 64)
+            .background(bg, in: Circle())
+    }
+
+    private func connect() async {
+        // TODO(LiveKit): add the LiveKit Swift SDK, then:
+        //   let room = Room()
+        //   try await room.connect(join.serverURL, join.token)
+        //   try await room.localParticipant.setMicrophone(enabled: true)
+        // and render remote participants as tiles. Requires NSMicrophoneUsageDescription.
+    }
+
+    private func leave() {
+        Task {
+            // TODO(LiveKit): await room.disconnect()
+            if isHost {
+                isEnding = true
+                try? await service.endRoom(communityID, roomID: join.roomID)
+                isEnding = false
+            }
+            onClose()
+            dismiss()
+        }
     }
 }
 

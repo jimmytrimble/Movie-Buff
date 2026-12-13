@@ -37,6 +37,8 @@ struct CommunityController: RouteCollection {
         protected.post(":communityID", "join", use: join)
         protected.post(":communityID", "leave", use: leave)
         protected.post(":communityID", "accept-guidelines", use: acceptGuidelines)
+        protected.post(":communityID", "report", use: report)
+        protected.post(":communityID", "members", ":userID", "ban", use: banMember)
     }
 
     // MARK: - Listing
@@ -193,6 +195,67 @@ struct CommunityController: RouteCollection {
         membership.acceptedGuidelinesAt = Date()
         try await membership.save(on: req.db)
         return try CommunityDTO(community, membership: membership)
+    }
+
+    // MARK: - Moderation / safety
+
+    /// Report a community (or a member/message within it). Stored for review and emailed
+    /// to the moderation admin. Any authenticated user may report.
+    @Sendable
+    func report(req: Request) async throws -> HTTPStatus {
+        let (community, _, reporter) = try await load(req)
+        let body = try req.content.decode(CommunityReportRequest.self)
+        let reason = body.reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...1000).contains(reason.count) else {
+            throw Abort(.badRequest, reason: "Please describe the issue (up to 1000 characters).")
+        }
+        let targetType = body.targetType ?? "community"
+
+        try await CommunityReport(
+            communityID: try community.requireID(),
+            reporterID: try reporter.requireID(),
+            targetType: targetType,
+            targetID: body.targetUserID?.uuidString,
+            reason: reason
+        ).save(on: req.db)
+
+        let target = targetType + (body.targetUserID.map { " (\($0.uuidString))" } ?? "")
+        await EmailService.sendCommunityReport(
+            communityName: community.name,
+            reporterLabel: reporter.displayName,
+            target: target,
+            reason: reason,
+            on: req
+        )
+        return .noContent
+    }
+
+    /// Ban a member (owner/moderator only). Reuses the membership `banned` status so the
+    /// user can't rejoin; their content is hidden client-side via the global block list.
+    @Sendable
+    func banMember(req: Request) async throws -> HTTPStatus {
+        let (community, myMembership, _) = try await load(req)
+        guard let mine = myMembership,
+              mine.role == CommunityRole.owner.rawValue || mine.role == CommunityRole.moderator.rawValue else {
+            throw Abort(.forbidden, reason: "Only community moderators can remove members")
+        }
+        guard let targetUserID = req.parameters.get("userID", as: UUID.self) else {
+            throw Abort(.badRequest, reason: "Invalid userID")
+        }
+        guard let target = try await CommunityMembership.query(on: req.db)
+            .filter(\.$community.$id == community.requireID())
+            .filter(\.$user.$id == targetUserID)
+            .first() else {
+            throw Abort(.notFound)
+        }
+        let wasActive = target.status == CommunityMemberStatus.active.rawValue
+        target.status = CommunityMemberStatus.banned.rawValue
+        try await target.save(on: req.db)
+        if wasActive {
+            community.memberCount = max(0, community.memberCount - 1)
+            try await community.save(on: req.db)
+        }
+        return .noContent
     }
 
     // MARK: - Helpers

@@ -42,3 +42,44 @@ struct CommunityDTO: Content {
         self.hasAcceptedGuidelines = membership?.acceptedGuidelinesAt != nil
     }
 }
+
+struct CommunityReportRequest: Content {
+    let reason: String
+    /// "community" (default) | "user" | "message" | "post"
+    let targetType: String?
+    /// For user reports: the member being reported.
+    let targetUserID: UUID?
+}
+
+// MARK: - Audio rooms
+
+struct CommunityRoomDTO: Content {
+    let id: UUID
+    let title: String
+    let status: String
+    let hostID: UUID
+    let hostName: String
+    let isHost: Bool
+
+    init(_ room: CommunityRoom, callerID: UUID) throws {
+        self.id = try room.requireID()
+        self.title = room.title
+        self.status = room.status
+        self.hostID = room.$host.id
+        self.hostName = room.host.displayName
+        self.isHost = room.$host.id == callerID
+    }
+}
+
+struct CreateRoomRequest: Content {
+    let title: String
+}
+
+/// Everything the client needs to connect to LiveKit for a room.
+struct JoinRoomResponse: Content {
+    let roomID: UUID
+    let title: String
+    let serverURL: String
+    let token: String
+    let canPublish: Bool
+}
