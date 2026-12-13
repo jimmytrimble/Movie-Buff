@@ -52,6 +52,7 @@ struct CommunityDTO: Codable, Identifiable, Hashable {
     let description: String
     let category: String
     let coverColorHex: String
+    let coverImageURL: String?
     let isOfficial: Bool
     let status: String
     let guidelines: String

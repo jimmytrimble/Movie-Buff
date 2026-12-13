@@ -7,6 +7,7 @@ struct CommunityDTO: Content {
     let description: String
     let category: String
     let coverColorHex: String
+    let coverImageURL: String?
     let isOfficial: Bool
     let status: String
     let guidelines: String
@@ -23,6 +24,7 @@ struct CommunityDTO: Content {
         self.description = community.description
         self.category = community.category
         self.coverColorHex = community.coverColorHex
+        self.coverImageURL = community.coverImageURL
         self.isOfficial = community.isOfficial
         self.status = community.status
         self.guidelines = community.guidelines

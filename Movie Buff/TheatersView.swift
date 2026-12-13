@@ -154,13 +154,44 @@ struct TheatersView: View {
 
 // MARK: - Cards
 
+/// Cover fill for a community: the provided image URL when set, otherwise a generated
+/// color gradient + themed icon. Reused by the rail card, list swatch, and detail banner.
+private struct CommunityCoverBackground: View {
+    let community: CommunityDTO
+    var iconSize: CGFloat
+    var iconOpacity: Double = 1.0
+
+    var body: some View {
+        if let url = community.coverImageURL.flatMap({ URL(string: $0) }) {
+            AsyncImage(url: url) { phase in
+                if case .success(let image) = phase {
+                    image.resizable().scaledToFill()
+                } else {
+                    generated
+                }
+            }
+        } else {
+            generated
+        }
+    }
+
+    private var generated: some View {
+        ZStack {
+            CommunityArt.gradient(community.coverColorHex)
+            Image(systemName: CommunityArt.icon(slug: community.slug, category: community.category))
+                .font(.system(size: iconSize, weight: .semibold))
+                .foregroundStyle(.white.opacity(iconOpacity))
+        }
+    }
+}
+
 /// Large cover card used in the "Suggested" rail.
 private struct CommunityCoverCard: View {
     let community: CommunityDTO
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            Color(communityHex: community.coverColorHex)
+            CommunityCoverBackground(community: community, iconSize: 92, iconOpacity: 0.18)
             LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
             VStack(alignment: .leading, spacing: 3) {
                 if community.isOfficial {
@@ -184,13 +215,9 @@ private struct CommunityRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(communityHex: community.coverColorHex))
+            CommunityCoverBackground(community: community, iconSize: 18)
                 .frame(width: 44, height: 44)
-                .overlay(
-                    Text(String(community.name.prefix(1)))
-                        .font(.headline.weight(.black)).foregroundStyle(.white)
-                )
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
                 Text(community.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
                 Text("\(community.category) · \(community.memberCount) member\(community.memberCount == 1 ? "" : "s")")
@@ -258,7 +285,7 @@ struct CommunityDetailView: View {
 
     private var banner: some View {
         ZStack(alignment: .bottomLeading) {
-            Color(communityHex: current.coverColorHex)
+            CommunityCoverBackground(community: current, iconSize: 150, iconOpacity: 0.16)
             LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
             VStack(alignment: .leading, spacing: 4) {
                 if current.isOfficial {
@@ -344,17 +371,64 @@ struct CommunityDetailView: View {
     }
 }
 
-// MARK: - Helpers
+// MARK: - Community artwork
+
+/// Themed cover art for communities: a brand-colored gradient plus a fitting icon.
+/// (We can't legally use franchise imagery, so each community gets a distinct,
+/// copyright-safe generated cover.)
+enum CommunityArt {
+    static func icon(slug: String, category: String) -> String {
+        switch slug {
+        case "marvel":        return "bolt.fill"
+        case "star-wars":     return "sparkles"
+        case "hunger-games":  return "flame.fill"
+        case "silo":          return "building.2.fill"
+        case "rom-coms":      return "heart.fill"
+        case "horror":        return "moon.fill"
+        case "comedy":        return "face.smiling.fill"
+        case "sci-fi":        return "atom"
+        case "thriller":      return "eye.fill"
+        case "anime":         return "star.fill"
+        case "a24-indie":     return "film.fill"
+        case "classics":      return "film.stack.fill"
+        default:              return categoryIcon(category)
+        }
+    }
+
+    static func categoryIcon(_ category: String) -> String {
+        switch category.lowercased() {
+        case "romance":            return "heart.fill"
+        case "horror":             return "moon.fill"
+        case "comedy":             return "face.smiling.fill"
+        case "sci-fi":             return "atom"
+        case "thriller":           return "eye.fill"
+        case "anime":              return "star.fill"
+        case "fantasy":            return "wand.and.stars"
+        case "superhero":          return "bolt.fill"
+        case "indie", "studio":    return "film.fill"
+        case "classics":           return "film.stack.fill"
+        default:                   return "popcorn.fill"
+        }
+    }
+
+    static func gradient(_ hex: String) -> LinearGradient {
+        LinearGradient(
+            colors: [Color(communityHex: hex, scale: 1.08), Color(communityHex: hex, scale: 0.62)],
+            startPoint: .topLeading, endPoint: .bottomTrailing
+        )
+    }
+}
 
 extension Color {
-    /// Builds a color from a 6-digit hex string (no leading '#'), for community covers.
-    init(communityHex hex: String) {
+    /// Builds a color from a 6-digit hex string (no leading '#'), optionally scaling
+    /// brightness (`scale` > 1 lightens, < 1 darkens) for gradients.
+    init(communityHex hex: String, scale: Double = 1.0) {
         let cleaned = hex.trimmingCharacters(in: CharacterSet(charactersIn: "# "))
         var value: UInt64 = 0
         Scanner(string: cleaned).scanHexInt64(&value)
-        let r = Double((value >> 16) & 0xFF) / 255
-        let g = Double((value >> 8) & 0xFF) / 255
-        let b = Double(value & 0xFF) / 255
+        let r = min(1, Double((value >> 16) & 0xFF) / 255 * scale)
+        let g = min(1, Double((value >> 8) & 0xFF) / 255 * scale)
+        let b = min(1, Double(value & 0xFF) / 255 * scale)
         self = Color(red: r, green: g, blue: b)
     }
 }

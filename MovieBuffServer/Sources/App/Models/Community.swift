@@ -17,9 +17,13 @@ final class Community: Model, @unchecked Sendable {
     @Field(key: "slug") var slug: String
     @Field(key: "description") var description: String
     @Field(key: "category") var category: String
-    /// Brand color as a 6-digit hex string (no leading '#'), for the cover.
+    /// Brand color as a 6-digit hex string (no leading '#'), for the cover fallback.
     @Field(key: "cover_color_hex") var coverColorHex: String
     @OptionalField(key: "cover_image_data") var coverImageData: Data?
+    /// Optional cover image URL. When set, the client shows this instead of the
+    /// generated color+icon cover. Use your own art, licensed/CC0 images, or TMDb
+    /// artwork (with attribution) — not scraped franchise promo images.
+    @OptionalField(key: "cover_image_url") var coverImageURL: String?
     @Field(key: "is_official") var isOfficial: Bool
     @OptionalParent(key: "created_by") var createdBy: User?
     @Field(key: "status") var status: String
@@ -41,6 +45,7 @@ final class Community: Model, @unchecked Sendable {
         description: String,
         category: String,
         coverColorHex: String,
+        coverImageURL: String? = nil,
         isOfficial: Bool,
         createdByID: User.IDValue? = nil,
         status: CommunityStatus = .live,
@@ -55,6 +60,7 @@ final class Community: Model, @unchecked Sendable {
         self.category = category
         self.coverColorHex = coverColorHex
         self.coverImageData = nil
+        self.coverImageURL = coverImageURL
         self.isOfficial = isOfficial
         self.$createdBy.id = createdByID
         self.status = status.rawValue

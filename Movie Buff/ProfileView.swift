@@ -833,8 +833,8 @@ struct AccountSettingsView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
-            .background(Color.red.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
-            .foregroundStyle(.red)
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12))
+            .foregroundStyle(Theme.textPrimary)
         }
         .buttonStyle(.plain)
     }
@@ -844,14 +844,16 @@ struct AccountSettingsView: View {
             showingDeleteConfirm = true
         } label: {
             HStack {
-                if isDeleting { ProgressView().tint(.red) }
-                else { Image(systemName: "trash.fill") }
+                if isDeleting { ProgressView().tint(Theme.textSecondary) }
+                else { Image(systemName: "trash") }
                 Text("Delete Account").font(.headline)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
-            .background(Color.red.opacity(0.9), in: RoundedRectangle(cornerRadius: 12))
-            .foregroundStyle(Theme.textPrimary)
+            .foregroundStyle(Theme.textSecondary)
+            .overlay(
+                RoundedRectangle(cornerRadius: 12).stroke(Theme.divider, lineWidth: 1)
+            )
         }
         .buttonStyle(.plain)
         .disabled(isDeleting)

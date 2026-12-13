@@ -64,6 +64,26 @@ struct TMDbService {
         return try response.content.decode(TMDbExternalIDs.self)
     }
 
+    // MARK: - Artwork
+
+    /// Searches movies + TV for a title and returns the best backdrop image URL, if any.
+    /// Used for community cover art (TMDb images are attributed in-app).
+    func backdropURL(query: String, size: String = "w780") async throws -> String? {
+        let uri = URI(string: "\(Self.baseURL)/search/multi")
+        let response = try await client.get(uri) { req in
+            try req.query.encode([
+                "api_key": apiKey,
+                "query": query,
+                "include_adult": "false",
+                "page": "1",
+            ])
+        }
+        guard response.status == .ok else { return nil }
+        let payload = try response.content.decode(TMDbMultiSearchResponse.self)
+        guard let path = payload.results.compactMap({ $0.backdropPath }).first else { return nil }
+        return "https://image.tmdb.org/t/p/\(size)\(path)"
+    }
+
     // MARK: - Movie credits
 
     /// Resolves an IMDb ID to a TMDb movie/TV id via the `/find` endpoint.
@@ -120,6 +140,18 @@ struct TMDbService {
         else if v.type == "Teaser" { score += 5 }
         if v.official == true { score += 2 }
         return score
+    }
+}
+
+struct TMDbMultiSearchResponse: Content {
+    let results: [TMDbMultiResult]
+}
+
+struct TMDbMultiResult: Content {
+    let backdropPath: String?
+
+    enum CodingKeys: String, CodingKey {
+        case backdropPath = "backdrop_path"
     }
 }
 

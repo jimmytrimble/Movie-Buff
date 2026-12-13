@@ -681,7 +681,7 @@ struct WatchPartyLobbyView: View {
             .font(.subheadline.weight(.semibold))
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10))
             .foregroundStyle(Theme.textPrimary)
     }
 
@@ -692,7 +692,7 @@ struct WatchPartyLobbyView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)
         }
-        .foregroundStyle(.red.opacity(0.9))
+        .foregroundStyle(Theme.textSecondary)
         .disabled(isBusy)
     }
 

@@ -14,6 +14,9 @@ struct SeedOfficialCommunities: AsyncMigration {
 
     private struct Seed {
         let name, slug, category, color, description: String
+        /// Optional cover image URL — use your own art, CC0/licensed images, or TMDb
+        /// artwork (attributed). Leave nil to use the generated color+icon cover.
+        var imageURL: String? = nil
     }
 
     private static let seeds: [Seed] = [
@@ -47,16 +50,23 @@ struct SeedOfficialCommunities: AsyncMigration {
 
     func prepare(on database: any Database) async throws {
         for seed in Self.seeds {
-            let exists = try await Community.query(on: database)
+            if let existing = try await Community.query(on: database)
                 .filter(\.$slug == seed.slug)
-                .first()
-            guard exists == nil else { continue }
+                .first() {
+                // Backfill a newly-provided image URL onto an already-seeded community.
+                if existing.coverImageURL == nil, let url = seed.imageURL {
+                    existing.coverImageURL = url
+                    try await existing.save(on: database)
+                }
+                continue
+            }
             let community = Community(
                 name: seed.name,
                 slug: seed.slug,
                 description: seed.description,
                 category: seed.category,
                 coverColorHex: seed.color,
+                coverImageURL: seed.imageURL,
                 isOfficial: true,
                 status: .live,
                 guidelines: Self.guidelines

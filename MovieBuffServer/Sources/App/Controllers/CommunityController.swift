@@ -8,6 +8,24 @@ struct CommunityController: RouteCollection {
     /// Free accounts can be an active member of at most this many communities.
     static let freeJoinLimit = 5
 
+    /// A representative title per official community, used to fetch a TMDb backdrop for
+    /// the cover (resolved lazily and cached in `coverImageURL`). TMDb images are
+    /// attributed in the app's legal/about screens.
+    static let backdropQueries: [String: String] = [
+        "marvel":        "The Avengers",
+        "star-wars":     "Star Wars",
+        "hunger-games":  "The Hunger Games",
+        "silo":          "Silo",
+        "rom-coms":      "Crazy Rich Asians",
+        "horror":        "The Conjuring",
+        "comedy":        "Superbad",
+        "sci-fi":        "Interstellar",
+        "thriller":      "Gone Girl",
+        "anime":         "Spirited Away",
+        "a24-indie":     "Everything Everywhere All at Once",
+        "classics":      "Casablanca",
+    ]
+
     func boot(routes: any RoutesBuilder) throws {
         let protected = routes
             .grouped(UserToken.authenticator(), User.guardMiddleware())
@@ -43,6 +61,7 @@ struct CommunityController: RouteCollection {
             .sort(\.$name)
             .limit(100)
             .all()
+        await backfillCovers(communities, on: req)
 
         let ids = communities.compactMap { $0.id }
         let memberships = try await CommunityMembership.query(on: req.db)
@@ -99,7 +118,9 @@ struct CommunityController: RouteCollection {
             ranked.append(contentsOf: filler.prefix(6 - ranked.count))
         }
 
-        return try Array(ranked.prefix(12)).map { try CommunityDTO($0, membership: nil) }
+        let result = Array(ranked.prefix(12))
+        await backfillCovers(result, on: req)
+        return try result.map { try CommunityDTO($0, membership: nil) }
     }
 
     // MARK: - Detail
@@ -107,6 +128,7 @@ struct CommunityController: RouteCollection {
     @Sendable
     func get(req: Request) async throws -> CommunityDTO {
         let (community, membership, _) = try await load(req)
+        await backfillCovers([community], on: req)
         return try CommunityDTO(community, membership: membership)
     }
 
@@ -174,6 +196,35 @@ struct CommunityController: RouteCollection {
     }
 
     // MARK: - Helpers
+
+    /// Lazily resolve TMDb backdrop cover art for official communities that don't have a
+    /// cover yet, caching the URL in `coverImageURL` so it's only fetched once. Resolves
+    /// the HTTP lookups concurrently, then persists sequentially (SQLite-safe).
+    private func backfillCovers(_ communities: [Community], on req: Request) async {
+        let missing = communities.filter {
+            $0.isOfficial && ($0.coverImageURL ?? "").isEmpty && Self.backdropQueries[$0.slug] != nil
+        }
+        guard !missing.isEmpty, let tmdb = try? TMDbService.make(for: req) else { return }
+
+        let resolved: [UUID: String] = await withTaskGroup(of: (UUID, String?).self) { group in
+            for community in missing {
+                guard let id = community.id, let query = Self.backdropQueries[community.slug] else { continue }
+                group.addTask { (id, try? await tmdb.backdropURL(query: query)) }
+            }
+            var map: [UUID: String] = [:]
+            for await (id, url) in group {
+                if let url { map[id] = url }
+            }
+            return map
+        }
+
+        for community in missing {
+            if let id = community.id, let url = resolved[id] {
+                community.coverImageURL = url
+                try? await community.save(on: req.db)
+            }
+        }
+    }
 
     private func load(_ req: Request) async throws -> (Community, CommunityMembership?, User) {
         let user = try req.auth.require(User.self)
