@@ -24,6 +24,10 @@ final class Community: Model, @unchecked Sendable {
     /// generated color+icon cover. Use your own art, licensed/CC0 images, or TMDb
     /// artwork (with attribution) — not scraped franchise promo images.
     @OptionalField(key: "cover_image_url") var coverImageURL: String?
+    /// Comma-separated pool of candidate cover URLs (resolved TMDb backdrops). The DTO
+    /// picks a random one per response so covers rotate each reload. Takes precedence
+    /// over `coverImageURL` for official communities. (TMDb URLs contain no commas.)
+    @OptionalField(key: "cover_image_urls") var coverImagePool: String?
     @Field(key: "is_official") var isOfficial: Bool
     @OptionalParent(key: "created_by") var createdBy: User?
     @Field(key: "status") var status: String

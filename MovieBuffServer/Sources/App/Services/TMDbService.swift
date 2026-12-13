@@ -66,11 +66,12 @@ struct TMDbService {
 
     // MARK: - Artwork
 
-    /// Searches movies + TV for a title and returns the best backdrop image URL, if any.
-    /// Used for community cover art (TMDb images are attributed in-app).
-    func backdropURL(query: String, size: String = "w780") async throws -> String? {
-        let uri = URI(string: "\(Self.baseURL)/search/multi")
-        let response = try await client.get(uri) { req in
+    /// A pool of backdrop image URLs for a community cover: the top search result's full
+    /// image set plus other related results' backdrops, de-duplicated. The caller picks a
+    /// random one per response so covers vary each load. (TMDb images are attributed in-app.)
+    func backdropURLs(query: String, limit: Int = 12, size: String = "w780") async throws -> [String] {
+        let searchURI = URI(string: "\(Self.baseURL)/search/multi")
+        let searchResponse = try await client.get(searchURI) { req in
             try req.query.encode([
                 "api_key": apiKey,
                 "query": query,
@@ -78,10 +79,29 @@ struct TMDbService {
                 "page": "1",
             ])
         }
-        guard response.status == .ok else { return nil }
-        let payload = try response.content.decode(TMDbMultiSearchResponse.self)
-        guard let path = payload.results.compactMap({ $0.backdropPath }).first else { return nil }
-        return "https://image.tmdb.org/t/p/\(size)\(path)"
+        guard searchResponse.status == .ok else { return [] }
+        let results = (try? searchResponse.content.decode(TMDbMultiSearchResponse.self))?.results ?? []
+
+        // Start with every related result's backdrop (variety across titles)...
+        var paths: [String] = results.compactMap { $0.backdropPath }
+
+        // ...then add the top title's full backdrop set (variety of scenes).
+        if let top = results.first(where: { $0.id != nil && ($0.mediaType == "movie" || $0.mediaType == "tv") }),
+           let id = top.id {
+            let type = top.mediaType == "tv" ? "tv" : "movie"
+            let imagesURI = URI(string: "\(Self.baseURL)/\(type)/\(id)/images")
+            let imagesResponse = try? await client.get(imagesURI) { req in
+                try req.query.encode(["api_key": apiKey, "include_image_language": "en,null"])
+            }
+            if let imagesResponse, imagesResponse.status == .ok,
+               let images = try? imagesResponse.content.decode(TMDbImagesResponse.self) {
+                paths.append(contentsOf: images.backdrops.map { $0.filePath })
+            }
+        }
+
+        var seen = Set<String>()
+        let unique = paths.filter { seen.insert($0).inserted }
+        return unique.prefix(limit).map { "https://image.tmdb.org/t/p/\(size)\($0)" }
     }
 
     // MARK: - Movie credits
@@ -148,10 +168,26 @@ struct TMDbMultiSearchResponse: Content {
 }
 
 struct TMDbMultiResult: Content {
+    let id: Int?
     let backdropPath: String?
+    let mediaType: String?
 
     enum CodingKeys: String, CodingKey {
+        case id
         case backdropPath = "backdrop_path"
+        case mediaType = "media_type"
+    }
+}
+
+struct TMDbImagesResponse: Content {
+    let backdrops: [TMDbImage]
+}
+
+struct TMDbImage: Content {
+    let filePath: String
+
+    enum CodingKeys: String, CodingKey {
+        case filePath = "file_path"
     }
 }
 

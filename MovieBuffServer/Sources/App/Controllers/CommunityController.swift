@@ -202,25 +202,25 @@ struct CommunityController: RouteCollection {
     /// the HTTP lookups concurrently, then persists sequentially (SQLite-safe).
     private func backfillCovers(_ communities: [Community], on req: Request) async {
         let missing = communities.filter {
-            $0.isOfficial && ($0.coverImageURL ?? "").isEmpty && Self.backdropQueries[$0.slug] != nil
+            $0.isOfficial && ($0.coverImagePool ?? "").isEmpty && Self.backdropQueries[$0.slug] != nil
         }
         guard !missing.isEmpty, let tmdb = try? TMDbService.make(for: req) else { return }
 
-        let resolved: [UUID: String] = await withTaskGroup(of: (UUID, String?).self) { group in
+        let resolved: [UUID: [String]] = await withTaskGroup(of: (UUID, [String]).self) { group in
             for community in missing {
                 guard let id = community.id, let query = Self.backdropQueries[community.slug] else { continue }
-                group.addTask { (id, try? await tmdb.backdropURL(query: query)) }
+                group.addTask { (id, (try? await tmdb.backdropURLs(query: query)) ?? []) }
             }
-            var map: [UUID: String] = [:]
-            for await (id, url) in group {
-                if let url { map[id] = url }
+            var map: [UUID: [String]] = [:]
+            for await (id, urls) in group {
+                if !urls.isEmpty { map[id] = urls }
             }
             return map
         }
 
         for community in missing {
-            if let id = community.id, let url = resolved[id] {
-                community.coverImageURL = url
+            if let id = community.id, let urls = resolved[id], !urls.isEmpty {
+                community.coverImagePool = urls.joined(separator: ",")
                 try? await community.save(on: req.db)
             }
         }

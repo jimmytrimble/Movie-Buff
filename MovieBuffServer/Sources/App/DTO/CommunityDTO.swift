@@ -24,7 +24,13 @@ struct CommunityDTO: Content {
         self.description = community.description
         self.category = community.category
         self.coverColorHex = community.coverColorHex
-        self.coverImageURL = community.coverImageURL
+        // Pick a random backdrop from the pool each response so covers rotate per reload
+        // and differ per user; fall back to a single explicit image if set.
+        let pool = (community.coverImagePool ?? "")
+            .split(separator: ",")
+            .map { String($0).trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        self.coverImageURL = pool.randomElement() ?? community.coverImageURL
         self.isOfficial = community.isOfficial
         self.status = community.status
         self.guidelines = community.guidelines
