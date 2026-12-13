@@ -1,7 +1,7 @@
 import Fluent
 
 struct CreateCommunityRoom: AsyncMigration {
-    func prepare(on database: Database) async throws {
+    func prepare(on database: any Database) async throws {
         try await database.schema("community_rooms")
             .id()
             .field("community_id", .uuid, .required, .references("communities", "id", onDelete: .cascade))
@@ -15,7 +15,7 @@ struct CreateCommunityRoom: AsyncMigration {
             .create()
     }
 
-    func revert(on database: Database) async throws {
+    func revert(on database: any Database) async throws {
         try await database.schema("community_rooms").delete()
     }
 }
