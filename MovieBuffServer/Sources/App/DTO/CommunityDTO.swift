@@ -82,4 +82,7 @@ struct JoinRoomResponse: Content {
     let serverURL: String
     let token: String
     let canPublish: Bool
+    /// True for the room host and community owners/moderators.
+    let canModerate: Bool
+    let hostID: UUID
 }

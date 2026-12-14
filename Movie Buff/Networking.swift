@@ -858,4 +858,17 @@ final class CommunityService {
             authorized: true
         )
     }
+
+    enum RoomModeration: String {
+        case mute, unmute, remove
+    }
+
+    /// Host/moderator action on someone in an audio room.
+    func moderate(_ action: RoomModeration, userID: UUID, communityID: UUID, roomID: UUID) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/communities/\(communityID.uuidString)/rooms/\(roomID.uuidString)/participants/\(userID.uuidString)/\(action.rawValue)",
+            method: "POST",
+            authorized: true
+        )
+    }
 }

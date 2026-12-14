@@ -90,6 +90,9 @@ struct JoinRoomResponse: Codable, Identifiable {
     let serverURL: String
     let token: String
     let canPublish: Bool
+    /// Host or community moderator. Optional so older servers still decode.
+    let canModerate: Bool?
+    let hostID: UUID?
 
     var id: UUID { roomID }
 }

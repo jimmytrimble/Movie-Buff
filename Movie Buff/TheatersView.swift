@@ -754,10 +754,8 @@ private struct CreateRoomSheet: View {
     }
 }
 
-/// Live audio room screen. The server has already minted a LiveKit token (`join`); this
-/// view owns the in-room UI + controls. Hooking up the live audio engine (connecting to
-/// `join.serverURL` with `join.token`) happens once the LiveKit Swift SDK is added to the
-/// project — see `LiveKitRoomController` TODO below.
+/// Live audio room screen. The server mints a LiveKit token (`join`); `AudioRoomController`
+/// connects with it, publishes the mic, and tracks who's in the room / speaking.
 private struct AudioRoomView: View {
     let communityID: UUID
     let communityName: String
@@ -766,10 +764,24 @@ private struct AudioRoomView: View {
     let onClose: () -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var isMuted = false
+    @State private var controller = AudioRoomController()
     @State private var isEnding = false
+    @State private var reportTarget: RoomSpeaker?
+    @State private var removeTarget: RoomSpeaker?
 
     private let service = CommunityService()
+    private let columns = [GridItem(.adaptive(minimum: 92), spacing: 18)]
+
+    /// Room host or community owner/moderator.
+    private var canModerate: Bool { join.canModerate ?? isHost }
+
+    private let reportReasons = [
+        "Harassment or hate speech",
+        "Sexual or explicit content",
+        "Threats or dangerous behavior",
+        "Spam or scams",
+        "Other",
+    ]
 
     var body: some View {
         ZStack {
@@ -778,18 +790,112 @@ private struct AudioRoomView: View {
                 startPoint: .top, endPoint: .bottom
             ).ignoresSafeArea()
 
-            VStack(spacing: 24) {
+            VStack(spacing: 20) {
                 header
-                Spacer()
-                selfTile
-                Text("Connecting live audio…")
-                    .font(.caption).foregroundStyle(.white.opacity(0.6))
-                Spacer()
+                statusLine
+                ScrollView {
+                    LazyVGrid(columns: columns, spacing: 22) {
+                        ForEach(controller.speakers) { speaker in
+                            if speaker.isLocal || speaker.userID == nil {
+                                speakerTile(speaker)
+                            } else {
+                                speakerTile(speaker)
+                                    .contextMenu { participantMenu(for: speaker) }
+                            }
+                        }
+                    }
+                    .padding(.top, 12)
+                }
+                if controller.speakers.count > 1 {
+                    Text("Press and hold someone to \(canModerate ? "moderate or " : "")report them.")
+                        .font(.caption2).foregroundStyle(.white.opacity(0.5))
+                }
                 controls
             }
             .padding()
         }
         .task { await connect() }
+        .onChange(of: controller.endedMessage) { _, message in
+            guard let message else { return }
+            Toasts.shared.show(message, icon: "info.circle.fill")
+            onClose()
+            dismiss()
+        }
+        .confirmationDialog(
+            "Report \(reportTarget?.name ?? "this person")?",
+            isPresented: Binding(get: { reportTarget != nil }, set: { if !$0 { reportTarget = nil } }),
+            titleVisibility: .visible,
+            presenting: reportTarget
+        ) { speaker in
+            ForEach(reportReasons, id: \.self) { reason in
+                Button(reason) { Task { await report(speaker, reason: reason) } }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Our team reviews every report. They won't know it was you.")
+        }
+        .confirmationDialog(
+            "Remove \(removeTarget?.name ?? "this person")?",
+            isPresented: Binding(get: { removeTarget != nil }, set: { if !$0 { removeTarget = nil } }),
+            titleVisibility: .visible,
+            presenting: removeTarget
+        ) { speaker in
+            Button("Remove from room", role: .destructive) {
+                Task { await moderate(.remove, speaker) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("They'll be disconnected and can't rejoin this room.")
+        }
+    }
+
+    /// Press-and-hold menu on another participant.
+    @ViewBuilder
+    private func participantMenu(for speaker: RoomSpeaker) -> some View {
+        let isRoomHost = speaker.userID != nil && speaker.userID == join.hostID
+        if canModerate && !isRoomHost {
+            if speaker.canSpeak {
+                Button {
+                    Task { await moderate(.mute, speaker) }
+                } label: {
+                    Label("Mute \(speaker.name)", systemImage: "mic.slash")
+                }
+            } else {
+                Button {
+                    Task { await moderate(.unmute, speaker) }
+                } label: {
+                    Label("Allow to speak", systemImage: "mic")
+                }
+            }
+            Button(role: .destructive) {
+                removeTarget = speaker
+            } label: {
+                Label("Remove from room", systemImage: "person.fill.xmark")
+            }
+        }
+        Button {
+            reportTarget = speaker
+        } label: {
+            Label("Report", systemImage: "flag")
+        }
+    }
+
+    @ViewBuilder
+    private var statusLine: some View {
+        switch controller.status {
+        case .connecting:
+            Label("Connecting…", systemImage: "antenna.radiowaves.left.and.right")
+                .font(.caption).foregroundStyle(.white.opacity(0.7))
+        case .reconnecting:
+            Label("Reconnecting…", systemImage: "arrow.triangle.2.circlepath")
+                .font(.caption).foregroundStyle(.white.opacity(0.7))
+        case .connected:
+            Label("\(controller.speakers.count) in the room", systemImage: "person.2.fill")
+                .font(.caption).foregroundStyle(.white.opacity(0.7))
+        case .disconnected:
+            Label("Disconnected", systemImage: "wifi.slash")
+                .font(.caption).foregroundStyle(.white.opacity(0.7))
+        }
     }
 
     private var header: some View {
@@ -800,32 +906,67 @@ private struct AudioRoomView: View {
         .padding(.top, 8)
     }
 
-    private var selfTile: some View {
-        VStack(spacing: 10) {
-            ZStack {
-                Circle().fill(Theme.accentGradient).frame(width: 96, height: 96)
-                Image(systemName: isMuted ? "mic.slash.fill" : "waveform")
-                    .font(.largeTitle).foregroundStyle(Theme.onAccent)
+    /// Avatar circle with initial; glows gold while the person is speaking.
+    private func speakerTile(_ speaker: RoomSpeaker) -> some View {
+        VStack(spacing: 8) {
+            ZStack(alignment: .bottomTrailing) {
+                Circle()
+                    .fill(speaker.isLocal ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(Color.white.opacity(0.15)))
+                    .frame(width: 76, height: 76)
+                    .overlay(
+                        Text(String(speaker.name.prefix(1)).uppercased())
+                            .font(.title.weight(.bold))
+                            .foregroundStyle(speaker.isLocal ? Theme.onAccent : .white)
+                    )
+                    .overlay(
+                        Circle()
+                            .stroke(Theme.accent, lineWidth: speaker.isSpeaking ? 3 : 0)
+                            .padding(-4)
+                    )
+                    .animation(.easeOut(duration: 0.2), value: speaker.isSpeaking)
+
+                if speaker.isMuted {
+                    Image(systemName: "mic.slash.fill")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(6)
+                        .background(Color.black.opacity(0.75), in: Circle())
+                }
             }
-            Text(isHost ? "You (host)" : "You")
-                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+            Text(speaker.isLocal ? (isHost ? "You (host)" : "You") : speaker.name)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            if !speaker.canSpeak {
+                Text("Muted by host")
+                    .font(.caption2).foregroundStyle(.white.opacity(0.6))
+            } else if !speaker.isLocal, speaker.userID != nil, speaker.userID == join.hostID {
+                Text("Host")
+                    .font(.caption2.weight(.semibold)).foregroundStyle(Theme.accent)
+            }
         }
     }
 
     private var controls: some View {
         HStack(spacing: 28) {
             Button {
-                isMuted.toggle()
                 Haptics.light()
-                // TODO(LiveKit): room.localParticipant.setMicrophone(enabled: !isMuted)
+                Task { await controller.toggleMute() }
             } label: {
-                controlIcon(isMuted ? "mic.slash.fill" : "mic.fill", tint: isMuted ? .white : Theme.onAccent,
-                            bg: isMuted ? Color.white.opacity(0.15) : Theme.accent)
+                VStack(spacing: 6) {
+                    controlIcon(controller.isMuted ? "mic.slash.fill" : "mic.fill",
+                                tint: controller.isMuted ? .white : Theme.onAccent,
+                                bg: controller.isMuted ? Color.white.opacity(0.15) : Theme.accent)
+                    Text(!controller.canSpeak ? "Muted by host" : (controller.isMuted ? "Unmute" : "Mute"))
+                        .font(.caption).foregroundStyle(.white.opacity(0.8))
+                }
             }
+            .disabled(controller.status != .connected || !controller.canSpeak)
+            .opacity(controller.canSpeak ? 1 : 0.5)
 
             Button { leave() } label: {
                 VStack(spacing: 6) {
-                    controlIcon("phone.down.fill", tint: .white, bg: Color.red.opacity(0.85))
+                    controlIcon("phone.down.fill", tint: .white, bg: Color.white.opacity(0.22))
                     Text(isHost ? "End" : "Leave").font(.caption).foregroundStyle(.white.opacity(0.8))
                 }
             }
@@ -842,16 +983,46 @@ private struct AudioRoomView: View {
     }
 
     private func connect() async {
-        // TODO(LiveKit): add the LiveKit Swift SDK, then:
-        //   let room = Room()
-        //   try await room.connect(join.serverURL, join.token)
-        //   try await room.localParticipant.setMicrophone(enabled: true)
-        // and render remote participants as tiles. Requires NSMicrophoneUsageDescription.
+        do {
+            try await controller.connect(url: join.serverURL, token: join.token)
+        } catch {
+            Toasts.shared.showError(error)
+        }
+    }
+
+    private func moderate(_ action: CommunityService.RoomModeration, _ speaker: RoomSpeaker) async {
+        guard let userID = speaker.userID else { return }
+        do {
+            try await service.moderate(action, userID: userID, communityID: communityID, roomID: join.roomID)
+            Haptics.success()
+            switch action {
+            case .mute: Toasts.shared.show("\(speaker.name) was muted.", icon: "mic.slash.fill")
+            case .unmute: Toasts.shared.show("\(speaker.name) can speak again.", icon: "mic.fill")
+            case .remove: Toasts.shared.show("\(speaker.name) was removed.", icon: "person.fill.xmark")
+            }
+        } catch {
+            Toasts.shared.showError(error)
+        }
+    }
+
+    private func report(_ speaker: RoomSpeaker, reason: String) async {
+        guard let userID = speaker.userID else { return }
+        do {
+            try await service.report(
+                communityID,
+                reason: "Audio room \"\(join.title)\": \(reason)",
+                targetType: "user",
+                targetUserID: userID
+            )
+            Toasts.shared.show("Thanks — your report was sent to our team.", icon: "checkmark.circle.fill")
+        } catch {
+            Toasts.shared.showError(error)
+        }
     }
 
     private func leave() {
         Task {
-            // TODO(LiveKit): await room.disconnect()
+            await controller.disconnect()
             if isHost {
                 isEnding = true
                 try? await service.endRoom(communityID, roomID: join.roomID)

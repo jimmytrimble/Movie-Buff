@@ -14,6 +14,11 @@ struct CommunityRoomController: RouteCollection {
         rooms.post(use: create)
         rooms.post(":roomID", "join", use: join)
         rooms.post(":roomID", "end", use: end)
+
+        let participants = rooms.grouped(":roomID", "participants", ":userID")
+        participants.post("mute", use: muteParticipant)
+        participants.post("unmute", use: unmuteParticipant)
+        participants.post("remove", use: removeParticipant)
     }
 
     // MARK: - List
@@ -52,7 +57,7 @@ struct CommunityRoomController: RouteCollection {
             livekitRoom: "community-\(try community.requireID().uuidString)-\(UUID().uuidString)"
         )
         try await room.save(on: req.db)
-        return try tokenResponse(for: room, user: user, canPublish: true)
+        return try tokenResponse(for: room, user: user, canPublish: true, canModerate: true)
     }
 
     // MARK: - Join
@@ -67,8 +72,13 @@ struct CommunityRoomController: RouteCollection {
         guard room.status == CommunityRoomStatus.live.rawValue else {
             throw Abort(.gone, reason: "This room has ended.")
         }
-        // Everyone in a breakout room can speak; hosts/mods can mute via LiveKit later.
-        return try tokenResponse(for: room, user: user, canPublish: true)
+        let userID = try user.requireID()
+        guard !room.isBanned(userID) else {
+            throw Abort(.forbidden, reason: "You were removed from this room.")
+        }
+        // Everyone in a breakout room can speak; the host or a moderator can mute/remove.
+        let canModerate = room.$host.id == userID || isCommunityModerator(membership)
+        return try tokenResponse(for: room, user: user, canPublish: true, canModerate: canModerate)
     }
 
     // MARK: - End
@@ -78,19 +88,81 @@ struct CommunityRoomController: RouteCollection {
         let (_, membership, user) = try await load(req)
         let room = try await findRoom(req)
         let userID = try user.requireID()
-        let isModerator = membership?.role == CommunityRole.owner.rawValue
-            || membership?.role == CommunityRole.moderator.rawValue
-        guard room.$host.id == userID || isModerator else {
+        guard room.$host.id == userID || isCommunityModerator(membership) else {
             throw Abort(.forbidden, reason: "Only the host or a moderator can end this room.")
         }
         room.status = CommunityRoomStatus.ended.rawValue
         try await room.save(on: req.db)
+        // Disconnect anyone still in the room. Best-effort: the room is already marked ended.
+        do {
+            try await LiveKitRoomService.deleteRoom(room.livekitRoom, on: req)
+        } catch {
+            req.logger.warning("Couldn't close LiveKit room \(room.livekitRoom): \(error)")
+        }
         return .noContent
+    }
+
+    // MARK: - Moderation
+
+    @Sendable
+    func muteParticipant(req: Request) async throws -> HTTPStatus {
+        let (room, targetID) = try await moderationTarget(req)
+        try await LiveKitRoomService.setCanPublish(false, identity: targetID.uuidString, room: room.livekitRoom, on: req)
+        return .noContent
+    }
+
+    @Sendable
+    func unmuteParticipant(req: Request) async throws -> HTTPStatus {
+        let (room, targetID) = try await moderationTarget(req)
+        try await LiveKitRoomService.setCanPublish(true, identity: targetID.uuidString, room: room.livekitRoom, on: req)
+        return .noContent
+    }
+
+    /// Removes someone from the room and blocks them from rejoining it.
+    @Sendable
+    func removeParticipant(req: Request) async throws -> HTTPStatus {
+        let (room, targetID) = try await moderationTarget(req)
+        room.ban(targetID)
+        try await room.save(on: req.db)
+        do {
+            try await LiveKitRoomService.removeParticipant(identity: targetID.uuidString, room: room.livekitRoom, on: req)
+        } catch {
+            // They may have already left; the ban still keeps them out.
+            req.logger.info("RemoveParticipant for \(targetID) failed (likely already left): \(error)")
+        }
+        return .noContent
+    }
+
+    /// Validates that the caller can moderate this room and returns the target user.
+    /// Nobody can moderate themselves or the room's host.
+    private func moderationTarget(_ req: Request) async throws -> (CommunityRoom, UUID) {
+        let (_, membership, user) = try await load(req)
+        let room = try await findRoom(req)
+        let callerID = try user.requireID()
+        guard room.$host.id == callerID || isCommunityModerator(membership) else {
+            throw Abort(.forbidden, reason: "Only the host or a moderator can do that.")
+        }
+        guard room.status == CommunityRoomStatus.live.rawValue else {
+            throw Abort(.gone, reason: "This room has ended.")
+        }
+        guard let targetID = req.parameters.get("userID", as: UUID.self) else {
+            throw Abort(.badRequest, reason: "Invalid userID")
+        }
+        guard targetID != callerID, targetID != room.$host.id else {
+            throw Abort(.badRequest, reason: "You can't do that to this person.")
+        }
+        return (room, targetID)
     }
 
     // MARK: - Helpers
 
-    private func tokenResponse(for room: CommunityRoom, user: User, canPublish: Bool) throws -> JoinRoomResponse {
+    private func isCommunityModerator(_ membership: CommunityMembership?) -> Bool {
+        guard membership?.status == CommunityMemberStatus.active.rawValue else { return false }
+        return membership?.role == CommunityRole.owner.rawValue
+            || membership?.role == CommunityRole.moderator.rawValue
+    }
+
+    private func tokenResponse(for room: CommunityRoom, user: User, canPublish: Bool, canModerate: Bool) throws -> JoinRoomResponse {
         guard let serverURL = LiveKitConfig.url, LiveKitConfig.isConfigured else {
             throw Abort(.serviceUnavailable, reason: "Audio rooms aren't available yet.")
         }
@@ -105,7 +177,9 @@ struct CommunityRoomController: RouteCollection {
             title: room.title,
             serverURL: serverURL,
             token: token,
-            canPublish: canPublish
+            canPublish: canPublish,
+            canModerate: canModerate,
+            hostID: room.$host.id
         )
     }
 

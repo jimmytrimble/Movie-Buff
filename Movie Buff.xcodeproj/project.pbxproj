@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		41110E69304605A100B53591 /* StoreKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 41110E68304605A100B53591 /* StoreKit.framework */; };
+		4135523530CF966C004400D6 /* LiveKit in Frameworks */ = {isa = PBXBuildFile; productRef = 4135523430CF966C004400D6 /* LiveKit */; };
 		417DDAEB30774F30001B4C14 /* ShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 417DDAE130774F30001B4C14 /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
@@ -100,6 +101,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				41110E69304605A100B53591 /* StoreKit.framework in Frameworks */,
+				4135523530CF966C004400D6 /* LiveKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -181,6 +183,7 @@
 			);
 			name = "Movie Buff";
 			packageProductDependencies = (
+				4135523430CF966C004400D6 /* LiveKit */,
 			);
 			productName = "Movie Buff";
 			productReference = 41110DDC30126A7700B53591 /* Movie Buff.app */;
@@ -290,7 +293,7 @@
 			mainGroup = 41110DD330126A7700B53591;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				41110E343015D3E200B53591 /* XCRemoteSwiftPackageReference "apns" */,
+				4135523330CF966C004400D6 /* XCRemoteSwiftPackageReference "client-sdk-swift" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 41110DDD30126A7700B53591 /* Products */;
@@ -517,6 +520,7 @@
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Movie-Buff-Info.plist";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Movie Buff uses your microphone so you can talk with other members in live audio rooms.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
@@ -563,6 +567,7 @@
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Movie-Buff-Info.plist";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Movie Buff uses your microphone so you can talk with other members in live audio rooms.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
@@ -810,15 +815,23 @@
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-		41110E343015D3E200B53591 /* XCRemoteSwiftPackageReference "apns" */ = {
+		4135523330CF966C004400D6 /* XCRemoteSwiftPackageReference "client-sdk-swift" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/vapor/apns.git";
+			repositoryURL = "https://github.com/livekit/client-sdk-swift";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 5.0.0;
+				minimumVersion = 2.21.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		4135523430CF966C004400D6 /* LiveKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4135523330CF966C004400D6 /* XCRemoteSwiftPackageReference "client-sdk-swift" */;
+			productName = LiveKit;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 41110DD430126A7700B53591 /* Project object */;
 }
