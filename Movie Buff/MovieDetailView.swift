@@ -1,4 +1,5 @@
 import SwiftUI
+import GroupActivities
 #if os(iOS)
 import WebKit
 #endif
@@ -364,7 +365,7 @@ struct MovieDetailView: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 10) {
                                 ForEach(section.sources) { source in
-                                    SourcePill(source: source)
+                                    SourcePill(source: source, title: detail?.title ?? "this title", imdbID: imdbID)
                                 }
                             }
                             .padding(.vertical, 2)
@@ -512,17 +513,35 @@ struct MovieDetailView: View {
 
 private struct SourcePill: View {
     let source: StreamingSource
+    let title: String
+    let imdbID: String
+
     @Environment(\.openURL) private var openURL
+    @StateObject private var groupState = GroupStateObserver()
+    @State private var showingChoice = false
+    @State private var showingSharePlayInvite = false
 
     var body: some View {
         Button {
-            if let url = source.bestURL { openURL(url) }
+            if source.supportsSharePlay {
+                showingChoice = true
+            } else {
+                openTitle()
+            }
         } label: {
             VStack(alignment: .leading, spacing: 4) {
-                Text(source.name)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(source.name)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    if source.supportsSharePlay {
+                        Image(systemName: "shareplay")
+                            .font(.caption2)
+                            .foregroundStyle(Theme.accent)
+                            .accessibilityLabel("Supports SharePlay")
+                    }
+                }
                 HStack(spacing: 6) {
                     if let format = source.format, !format.isEmpty {
                         Text(format.uppercased())
@@ -548,6 +567,58 @@ private struct SourcePill: View {
         .buttonStyle(.plain)
         .disabled(source.bestURL == nil)
         .opacity(source.bestURL == nil ? 0.5 : 1)
+        .confirmationDialog("Watch \(title) on \(source.name)", isPresented: $showingChoice, titleVisibility: .visible) {
+            Button("Watch Now") { openTitle() }
+            Button("Watch Together with SharePlay") { startSharePlay() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("SharePlay keeps everyone's playback in sync over FaceTime. Each person needs the \(source.name) app and their own subscription.")
+        }
+        #if canImport(UIKit)
+        .sheet(isPresented: $showingSharePlayInvite) {
+            WatchTogetherSharingSheet(activity: activity)
+        }
+        #endif
+    }
+
+    private var activity: WatchTogetherActivity {
+        WatchTogetherActivity(
+            imdbID: imdbID,
+            title: title,
+            serviceName: source.name,
+            appURL: source.appLink,
+            webURL: source.webLink
+        )
+    }
+
+    /// Opens the exact title in the service's app; falls back to its web page if the
+    /// app isn't installed.
+    private func openTitle() {
+        guard let appURL = source.appLink else {
+            if let webURL = source.webLink { openURL(webURL) }
+            return
+        }
+        let webURL = source.webLink
+        openURL(appURL) { accepted in
+            if !accepted, let webURL { openURL(webURL) }
+        }
+    }
+
+    /// Already on FaceTime → start right away. Otherwise show the system invite sheet,
+    /// which starts a FaceTime call with the people the user picks.
+    private func startSharePlay() {
+        if groupState.isEligibleForGroupSession {
+            let activity = activity
+            Task {
+                do {
+                    _ = try await activity.activate()
+                } catch {
+                    Toasts.shared.showError(error)
+                }
+            }
+        } else {
+            showingSharePlayInvite = true
+        }
     }
 }
 

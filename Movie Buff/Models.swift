@@ -454,9 +454,25 @@ struct StreamingSource: Codable, Hashable, Identifiable {
     var id: String { "\(name)|\(type)|\(format ?? "")" }
 
     var bestURL: URL? {
-        if let webURL, let url = URL(string: webURL) { return url }
-        if let iosURL, let url = URL(string: iosURL) { return url }
-        return nil
+        appLink ?? webLink
+    }
+
+    /// Deep link that opens the exact title inside the service's iOS app (if installed).
+    var appLink: URL? {
+        iosURL.flatMap { URL(string: $0) }
+    }
+
+    /// Web page for the title; used when the service's app isn't installed.
+    var webLink: URL? {
+        webURL.flatMap { URL(string: $0) }
+    }
+
+    /// Services whose apps support SharePlay (synced playback over FaceTime).
+    var supportsSharePlay: Bool {
+        let key = name.lowercased().filter { $0.isLetter || $0.isNumber }
+        if key == "max" { return true }
+        let prefixes = ["appletv", "disney", "hbomax", "hulu", "paramount", "plutotv", "mubi", "showtime"]
+        return prefixes.contains { key.hasPrefix($0) }
     }
 
     var displayType: String {

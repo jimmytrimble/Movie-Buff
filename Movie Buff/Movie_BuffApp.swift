@@ -12,6 +12,7 @@ struct Movie_BuffApp: App {
                 #if os(iOS)
                 .environment(PushCoordinator.shared)
                 #endif
+                .task { await WatchTogetherCoordinator.shared.observeSessions() }
         }
     }
 }
