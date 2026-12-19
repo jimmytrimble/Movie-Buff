@@ -12,6 +12,9 @@ struct CreateWatchPartyRequest: Content {
     let inviteeIDs: [UUID]      // 1...7 — host plus invitees is capped at 8
     let source: String         // "shuffle" | "genre" | "all"
     let genre: String?         // required when source == "genre"
+    /// When true, only deal titles streamable on services everyone in the party has
+    /// (uses each participant's "My services" profile setting). Ignored for "shuffle".
+    let onlyShared: Bool?
 }
 
 struct InviteMoreRequest: Content {
@@ -34,6 +37,8 @@ struct WatchPartyDTO: Content {
     let genre: String?
     let status: String
     let deck: [WatchPartyDeckEntry]
+    /// True when the deck only contains titles everyone in the party can stream.
+    let onlyShared: Bool
     let matchedImdbID: String?
     /// The current user's own participant status (invited | ready | …).
     let myStatus: String

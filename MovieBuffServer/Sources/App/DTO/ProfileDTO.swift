@@ -57,6 +57,7 @@ struct UpdateProfileInfoRequest: Content {
     let bio: String?
     let name: String?
     let interests: [String]?
+    let services: [String]?
     let isPublic: Bool?
     let savedVisibility: String?
     let commentsVisibility: String?
@@ -67,4 +68,50 @@ struct UpdateProfileInfoRequest: Content {
 /// base64 bytes.
 struct UploadAvatarRequest: Content {
     let imageBase64: String
+}
+
+// MARK: - Taste match
+
+/// GET /profile/:userID/taste-match — how compatible the caller's taste is with
+/// another user's, from library overlap + trailer-rating agreement + shared interests.
+struct TasteMatchDTO: Content {
+    /// 1–99 compatibility score (never 0 or 100 — taste isn't that exact).
+    let score: Int
+    /// False when neither user has enough activity to compare.
+    let hasEnoughData: Bool
+    /// How many titles appear in both users' libraries (watched + saved).
+    let sharedTitleCount: Int
+    let sharedInterests: [String]
+    /// Up to 6 titles both users loved, honoring the other user's visibility settings.
+    let bothLoved: [TasteMatchTitleDTO]
+}
+
+struct TasteMatchTitleDTO: Content {
+    let imdbID: String
+    let title: String
+    let poster: String?
+}
+
+// MARK: - Wrapped
+
+/// GET /profile/me/wrapped?year= — the caller's year-in-review stats.
+struct WrappedDTO: Content {
+    let year: Int
+    let totalWatched: Int
+    let totalSaved: Int
+    let thumbsUp: Int
+    let thumbsDown: Int
+    let busiestMonth: String?
+    let busiestMonthCount: Int
+    let topGenre: String?
+    let firstWatch: WrappedTitleDTO?
+    /// Up to 6 recent posters from the year, for the card's collage.
+    let posterWall: [WrappedTitleDTO]
+}
+
+struct WrappedTitleDTO: Content {
+    let imdbID: String
+    let title: String
+    let poster: String?
+    let date: Date?
 }

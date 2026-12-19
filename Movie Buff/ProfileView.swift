@@ -113,6 +113,10 @@ struct ProfileView: View {
 
     @State private var selectedTab: ProfileTab = .saved
 
+    @State private var selectedServices: Set<String> = []
+    @State private var wrapped: WrappedDTO?
+    @State private var showingWrapped = false
+
     private let service = ProfileService()
 
     var body: some View {
@@ -129,6 +133,9 @@ struct ProfileView: View {
                                 editSettingsBox
                             }
                             statsBar
+                            if let wrapped, wrapped.totalWatched >= 3, !isEditing {
+                                WrappedTeaserCard(wrapped: wrapped) { showingWrapped = true }
+                            }
                             ProfileContentTabs(profile: profile, selectedTab: $selectedTab)
                         }
                         .padding()
@@ -184,6 +191,11 @@ struct ProfileView: View {
                 MovieDetailView(imdbID: movie.imdbID)
             }
             .task { await load() }
+            .sheet(isPresented: $showingWrapped) {
+                if let wrapped {
+                    WrappedSheet(wrapped: wrapped, displayName: identityLabel)
+                }
+            }
         }
     }
 
@@ -245,12 +257,20 @@ struct ProfileView: View {
             let trimmedName = nameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
             let bioChanged = trimmedBio != (profile?.user.bio ?? "")
             let nameChanged = trimmedName != (profile?.user.name ?? "")
-            if bioChanged || nameChanged {
-                Task { await saveInfo(bio: bioDraft, name: nameDraft) }
+            let servicesChanged = selectedServices != Set(profile?.user.services ?? [])
+            if bioChanged || nameChanged || servicesChanged {
+                Task {
+                    await saveInfo(
+                        bio: bioChanged || nameChanged ? bioDraft : nil,
+                        name: bioChanged || nameChanged ? nameDraft : nil,
+                        services: servicesChanged ? orderedServices(selectedServices) : nil
+                    )
+                }
             }
         } else {
             bioDraft = profile?.user.bio ?? ""
             nameDraft = profile?.user.name ?? ""
+            selectedServices = Set(profile?.user.services ?? [])
         }
         withAnimation(.easeInOut(duration: 0.2)) { isEditing.toggle() }
     }
@@ -275,6 +295,7 @@ struct ProfileView: View {
                     .lineLimit(3, reservesSpace: true)
                     .modifier(ProfileFieldStyle())
             }
+            servicesSection
             visibilitySection
             sectionPrivacySection
         }
@@ -285,6 +306,27 @@ struct ProfileView: View {
                 .stroke(Theme.accent.opacity(0.3), lineWidth: 1)
         )
         .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+
+    /// "My streaming services" — powers the ✓ badges on Where to Watch and the
+    /// "only what we can all stream" watch-party filter.
+    private var servicesSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("My streaming services")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.textPrimary)
+            Text("Used to highlight titles you can watch now, and to build watch-party decks everyone can stream.")
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+            SelectableChips(options: StreamingServiceOptions.all, selected: $selectedServices)
+        }
+        .padding(12)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// Preserve the catalog's canonical ordering when persisting the selection.
+    private func orderedServices(_ selection: Set<String>) -> [String] {
+        StreamingServiceOptions.all.filter { selection.contains($0) }
     }
 
     private var visibilitySection: some View {
@@ -430,14 +472,18 @@ struct ProfileView: View {
             savedVis = loaded.user.savedVisibility.flatMap(ProfileVisibility.init) ?? .friends
             commentsVis = loaded.user.commentsVisibility.flatMap(ProfileVisibility.init) ?? .friends
             ratingsVis = loaded.user.ratingsVisibility.flatMap(ProfileVisibility.init) ?? .friends
+            selectedServices = Set(loaded.user.services ?? [])
         } catch {
             errorMessage = error.localizedDescription
         }
+        // Year-in-review card; quietly absent when the server predates it.
+        wrapped = try? await service.wrapped()
     }
 
     private func saveInfo(
         bio: String? = nil,
         name: String? = nil,
+        services: [String]? = nil,
         isPublic newPublic: Bool? = nil,
         savedVisibility: ProfileVisibility? = nil,
         commentsVisibility: ProfileVisibility? = nil,
@@ -449,6 +495,7 @@ struct ProfileView: View {
             let updated = try await service.updateInfo(
                 bio: bio?.trimmingCharacters(in: .whitespacesAndNewlines),
                 name: name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                services: services,
                 isPublic: newPublic,
                 savedVisibility: savedVisibility?.rawValue,
                 commentsVisibility: commentsVisibility?.rawValue,
@@ -1090,5 +1137,198 @@ struct PasswordResetSheet: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+// MARK: - Wrapped (year in review)
+
+/// Compact profile row inviting the user into their year-in-review. One tap, zero clutter.
+struct WrappedTeaserCard: View {
+    let wrapped: WrappedDTO
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 12) {
+                posterStack
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Your \(String(wrapped.year)) in movies")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text("\(wrapped.totalWatched) watched\(wrapped.topGenre.map { " · mostly \($0)" } ?? "")")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            .padding(12)
+            .background(
+                LinearGradient(colors: [Theme.gold.opacity(0.18), Theme.surface],
+                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                in: RoundedRectangle(cornerRadius: 14)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(Theme.gold.opacity(0.35), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var posterStack: some View {
+        HStack(spacing: -14) {
+            ForEach(Array(wrapped.posterWall.suffix(3).enumerated()), id: \.element.id) { index, title in
+                AsyncImage(url: title.posterURL) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Rectangle().fill(Theme.fill)
+                }
+                .frame(width: 34, height: 50)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.background, lineWidth: 1.5))
+                .zIndex(Double(index))
+            }
+        }
+    }
+}
+
+/// Full-screen year-in-review card with a share button.
+struct WrappedSheet: View {
+    let wrapped: WrappedDTO
+    let displayName: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.backgroundGradient.ignoresSafeArea()
+                ScrollView {
+                    WrappedShareCard(wrapped: wrapped, displayName: displayName)
+                        .padding()
+                }
+            }
+            .navigationTitle("\(String(wrapped.year)) Wrapped")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }.foregroundStyle(Theme.accent)
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    shareButton
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private var shareButton: some View {
+        // Render the card to an image so it can be shared anywhere.
+        // AsyncImage can't load inside ImageRenderer, so the share image is stats-only.
+        let renderer = ImageRenderer(
+            content: WrappedShareCard(wrapped: wrapped, displayName: displayName, showsPosters: false)
+                .frame(width: 360)
+                .background(Theme.background)
+        )
+        renderer.scale = 3
+        #if canImport(UIKit)
+        if let image = renderer.uiImage {
+            return AnyView(ShareLink(
+                item: Image(uiImage: image),
+                preview: SharePreview("My \(String(wrapped.year)) in movies", image: Image(uiImage: image))
+            ) {
+                Image(systemName: "square.and.arrow.up").foregroundStyle(Theme.accent)
+            })
+        }
+        #endif
+        return AnyView(EmptyView())
+    }
+}
+
+/// The renderable card itself (also used for the share image).
+struct WrappedShareCard: View {
+    let wrapped: WrappedDTO
+    let displayName: String
+    var showsPosters = true
+
+    var body: some View {
+        VStack(spacing: 18) {
+            VStack(spacing: 4) {
+                Text("\(String(wrapped.year)) WRAPPED")
+                    .font(.caption.weight(.black))
+                    .tracking(3)
+                    .foregroundStyle(Theme.gold)
+                Text(displayName)
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(Theme.textPrimary)
+            }
+
+            if showsPosters, !wrapped.posterWall.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(wrapped.posterWall.suffix(4)) { title in
+                        AsyncImage(url: title.posterURL) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            Rectangle().fill(Theme.fill)
+                        }
+                        .frame(width: 64, height: 94)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+            }
+
+            VStack(spacing: 10) {
+                wrappedStat(value: "\(wrapped.totalWatched)", label: "movies & shows watched")
+                if let genre = wrapped.topGenre {
+                    wrappedStat(value: genre, label: "top genre")
+                }
+                if let month = wrapped.busiestMonth, wrapped.busiestMonthCount > 1 {
+                    wrappedStat(value: month, label: "biggest month — \(wrapped.busiestMonthCount) watches")
+                }
+                if let first = wrapped.firstWatch {
+                    wrappedStat(value: first.title, label: "first watch of the year")
+                }
+                if wrapped.thumbsUp + wrapped.thumbsDown > 0 {
+                    wrappedStat(value: "\(wrapped.thumbsUp) 👍  ·  \(wrapped.thumbsDown) 👎",
+                                label: "trailer verdicts")
+                }
+                if wrapped.totalSaved > 0 {
+                    wrappedStat(value: "\(wrapped.totalSaved)", label: "titles saved for later")
+                }
+            }
+
+            Text("Movie Buff")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(Theme.textSecondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(22)
+        .background(
+            LinearGradient(colors: [Theme.gold.opacity(0.22), Theme.surface],
+                           startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 20)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20)
+                .stroke(Theme.gold.opacity(0.4), lineWidth: 1)
+        )
+    }
+
+    private func wrappedStat(value: String, label: String) -> some View {
+        VStack(spacing: 1) {
+            Text(value)
+                .font(.headline.weight(.heavy))
+                .foregroundStyle(Theme.textPrimary)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(Theme.textSecondary)
+        }
+        .frame(maxWidth: .infinity)
     }
 }

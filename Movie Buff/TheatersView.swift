@@ -255,6 +255,8 @@ struct CommunityDetailView: View {
     @State private var showingCreateRoom = false
     @State private var showingPaywall = false
     @State private var activeRoom: JoinRoomResponse?
+    /// Room created from the sheet, presented once the sheet finishes dismissing.
+    @State private var pendingRoom: JoinRoomResponse?
     @State private var activeRoomIsHost = false
 
     private let service = CommunityService()
@@ -316,7 +318,14 @@ struct CommunityDetailView: View {
                 await submitReport(reason)
             }
         }
-        .sheet(isPresented: $showingCreateRoom) {
+        .sheet(isPresented: $showingCreateRoom, onDismiss: {
+            // Present the room only after the sheet is fully gone — starting a
+            // fullScreenCover while a sheet is still up gets silently dropped.
+            if let pending = pendingRoom {
+                pendingRoom = nil
+                activeRoom = pending
+            }
+        }) {
             CreateRoomSheet { title in await createRoom(title) }
         }
         .sheet(isPresented: $showingPaywall) {
@@ -474,6 +483,7 @@ struct CommunityDetailView: View {
             _ = try await service.join(current.id)
             current = try await service.acceptGuidelines(current.id)
             Haptics.success()
+            await loadRooms()   // the rooms section appears as soon as they're a member
         } catch {
             Toasts.shared.showError(error)
         }
@@ -515,7 +525,7 @@ struct CommunityDetailView: View {
         do {
             let join = try await service.createRoom(current.id, title: title)
             activeRoomIsHost = true
-            activeRoom = join
+            pendingRoom = join   // presented by the create sheet's onDismiss
         } catch {
             Toasts.shared.showError(error)
         }
@@ -986,7 +996,11 @@ private struct AudioRoomView: View {
         do {
             try await controller.connect(url: join.serverURL, token: join.token)
         } catch {
+            // Don't leave the user stranded on "Connecting…" — report and close.
             Toasts.shared.showError(error)
+            await controller.disconnect()
+            onClose()
+            dismiss()
         }
     }
 

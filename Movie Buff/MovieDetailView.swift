@@ -365,7 +365,12 @@ struct MovieDetailView: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 10) {
                                 ForEach(section.sources) { source in
-                                    SourcePill(source: source, title: detail?.title ?? "this title", imdbID: imdbID)
+                                    SourcePill(
+                                        source: source,
+                                        title: detail?.title ?? "this title",
+                                        imdbID: imdbID,
+                                        isOnMyServices: source.isOn(services: auth.user?.services ?? [])
+                                    )
                                 }
                             }
                             .padding(.vertical, 2)
@@ -404,7 +409,12 @@ struct MovieDetailView: View {
             seen.insert(key)
             return true
         }
-        let sorted = deduped.sorted { $0.typeSortRank < $1.typeSortRank }
+        // Within each group, the user's own services come first.
+        let myServices = auth.user?.services ?? []
+        let sorted = deduped.sorted {
+            if $0.typeSortRank != $1.typeSortRank { return $0.typeSortRank < $1.typeSortRank }
+            return $0.isOn(services: myServices) && !$1.isOn(services: myServices)
+        }
         let grouping = Dictionary(grouping: sorted, by: { $0.displayType })
         let orderedTypes = ["Stream", "Free", "TV", "Rent", "Buy"]
         var result: [SourceGroup] = []
@@ -482,7 +492,7 @@ struct MovieDetailView: View {
                 Haptics.success()
             }
         } catch {
-            errorMessage = error.localizedDescription
+            Toasts.shared.showError(error)   // page stays up; errorMessage only renders pre-load
         }
     }
 
@@ -506,7 +516,7 @@ struct MovieDetailView: View {
                 Haptics.success()
             }
         } catch {
-            errorMessage = error.localizedDescription
+            Toasts.shared.showError(error)
         }
     }
 }
@@ -515,6 +525,8 @@ private struct SourcePill: View {
     let source: StreamingSource
     let title: String
     let imdbID: String
+    /// The user listed this service under "My services" — highlight it.
+    var isOnMyServices: Bool = false
 
     @Environment(\.openURL) private var openURL
     @StateObject private var groupState = GroupStateObserver()
@@ -531,6 +543,12 @@ private struct SourcePill: View {
         } label: {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 4) {
+                    if isOnMyServices {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(Theme.gold)
+                            .accessibilityLabel("On your services")
+                    }
                     Text(source.name)
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(Theme.textPrimary)
@@ -561,7 +579,7 @@ private struct SourcePill: View {
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
             .overlay(
                 RoundedRectangle(cornerRadius: 10)
-                    .stroke(Theme.divider, lineWidth: 1)
+                    .stroke(isOnMyServices ? Theme.gold.opacity(0.55) : Theme.divider, lineWidth: 1)
             )
         }
         .buttonStyle(.plain)

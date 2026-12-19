@@ -30,6 +30,7 @@ struct UserDTO: Content {
     let displayName: String
     let name: String?
     let interests: [String]
+    let services: [String]
     let isPremium: Bool
     let subscriptionExpiresAt: Date?
     let subscriptionProvider: String?
@@ -49,6 +50,7 @@ struct UserDTO: Content {
         self.displayName = user.displayName
         self.name = user.name
         self.interests = InterestTags.parse(user.interests)
+        self.services = InterestTags.parse(user.services)
         self.isPremium = user.isPremium
         self.subscriptionExpiresAt = user.subscriptionExpiresAt
         self.subscriptionProvider = user.subscriptionProvider

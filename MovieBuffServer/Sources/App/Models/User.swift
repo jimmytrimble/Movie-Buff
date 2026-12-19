@@ -15,6 +15,9 @@ final class User: Model, @unchecked Sendable {
     /// Comma-separated movie/TV interest tags (genres & franchises) chosen at signup
     /// and editable in the profile. Used to suggest communities to join.
     @OptionalField(key: "interests") var interests: String?
+    /// Comma-separated streaming services the user subscribes to (canonical names from
+    /// `StreamingCatalog`). Drives "on your services" hints and shared watch-party decks.
+    @OptionalField(key: "services") var services: String?
     @Timestamp(key: "created_at", on: .create) var createdAt: Date?
 
     // Subscription state — provider-agnostic. `subscriptionProvider` distinguishes

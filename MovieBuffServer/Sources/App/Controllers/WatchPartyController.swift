@@ -71,7 +71,7 @@ struct WatchPartyController: RouteCollection {
         }
 
         // Dedupe and drop self.
-        var inviteeIDs = Array(Set(body.inviteeIDs)).filter { $0 != userID }
+        let inviteeIDs = Array(Set(body.inviteeIDs)).filter { $0 != userID }
         guard !inviteeIDs.isEmpty else {
             throw Abort(.badRequest, reason: "Invite at least one person")
         }
@@ -91,14 +91,29 @@ struct WatchPartyController: RouteCollection {
         }
 
         let participantIDs = [userID] + inviteeIDs
+
+        // "Tonight" mode: restrict the deck to titles streamable on services everyone
+        // in the party has. Shuffle decks come from saved lists, so the filter only
+        // applies to browse-style decks.
+        var sharedSourceIDs: [Int] = []
+        let onlyShared = (body.onlyShared ?? false) && sourceEnum != .shuffle
+        if onlyShared {
+            sharedSourceIDs = try await sharedServiceSourceIDs(
+                host: user, invitees: inviteeUsers, on: req
+            )
+        }
+
         let deck = try await buildDeck(
             source: sourceEnum,
             genre: body.genre,
             participantIDs: participantIDs,
+            sourceIDs: sharedSourceIDs,
             on: req
         )
         if deck.isEmpty {
-            throw Abort(.badRequest, reason: "No movies available for this selection")
+            throw Abort(.badRequest, reason: onlyShared
+                ? "Couldn't find titles on services you all share — try without the filter."
+                : "No movies available for this selection")
         }
 
         let encoded = try JSONEncoder().encode(deck)
@@ -106,7 +121,8 @@ struct WatchPartyController: RouteCollection {
             hostID: userID,
             source: sourceEnum,
             genre: body.genre,
-            deckJSON: String(data: encoded, encoding: .utf8) ?? "[]"
+            deckJSON: String(data: encoded, encoding: .utf8) ?? "[]",
+            onlyShared: onlyShared
         )
         try await party.save(on: req.db)
         let partyID = try party.requireID()
@@ -440,6 +456,7 @@ struct WatchPartyController: RouteCollection {
             genre: party.genre,
             status: party.status,
             deck: deck,
+            onlyShared: party.onlyShared ?? false,
             matchedImdbID: party.matchedImdbID,
             myStatus: mine?.status ?? WatchPartyParticipantStatus.invited.rawValue,
             isHost: mine?.isHost ?? false,
@@ -455,16 +472,96 @@ struct WatchPartyController: RouteCollection {
         source: WatchPartySource,
         genre: String?,
         participantIDs: [User.IDValue],
+        sourceIDs: [Int] = [],
         on req: Request
     ) async throws -> [WatchPartyDeckEntry] {
         switch source {
         case .shuffle:
             return try await shuffleDeck(participantIDs: participantIDs, on: req.db)
         case .genre:
+            if !sourceIDs.isEmpty {
+                return try await sharedServicesDeck(genre: genre, sourceIDs: sourceIDs, on: req)
+            }
             return try await browsedDeck(genre: genre, on: req)
         case .all:
+            if !sourceIDs.isEmpty {
+                return try await sharedServicesDeck(genre: nil, sourceIDs: sourceIDs, on: req)
+            }
             return try await browsedDeck(genre: nil, on: req)
         }
+    }
+
+    /// Resolves the WatchMode source IDs for the services *everyone* in the party has.
+    /// People who haven't filled in "My services" don't constrain the intersection.
+    private func sharedServiceSourceIDs(
+        host: User,
+        invitees: [User],
+        on req: Request
+    ) async throws -> [Int] {
+        let serviceSets = ([host] + invitees)
+            .map { Set(InterestTags.parse($0.services).map { $0.lowercased() }) }
+            .filter { !$0.isEmpty }
+        guard let first = serviceSets.first else {
+            throw Abort(.badRequest, reason: "Add your streaming services in your profile to use this filter.")
+        }
+        let shared = serviceSets.dropFirst().reduce(first) { $0.intersection($1) }
+        guard !shared.isEmpty else {
+            throw Abort(.badRequest, reason: "You don't share any streaming services with this group — try without the filter.")
+        }
+
+        let watchmode = try WatchModeService.make(for: req)
+        let catalog = try await WatchModeCache.shared.sources(using: watchmode)
+        let ids = StreamingCatalog.sourceIDs(forServices: Array(shared), in: catalog)
+        guard !ids.isEmpty else {
+            throw Abort(.badRequest, reason: "Couldn't match your services to a streaming catalog — try without the filter.")
+        }
+        return ids
+    }
+
+    /// A browse-style deck limited to the given WatchMode sources ("Tonight" mode).
+    private func sharedServicesDeck(
+        genre: String?,
+        sourceIDs: [Int],
+        on req: Request
+    ) async throws -> [WatchPartyDeckEntry] {
+        let watchmode = try WatchModeService.make(for: req)
+        var genreID: Int? = nil
+        if let genre, !genre.isEmpty {
+            genreID = try await MovieController.resolveGenreID(named: genre, req: req)
+        }
+        let list = try await WatchModeCache.shared.listTitles(
+            genreID: genreID, sourceIDs: sourceIDs, page: 1, using: watchmode
+        )
+        let imdbIDs = list.titles.compactMap(\.imdbID).prefix(30)
+
+        // Resolve posters/titles through OMDB (same pipeline the browse tab uses).
+        let omdb = try OMDBService.make(for: req)
+        var entries: [WatchPartyDeckEntry] = await withTaskGroup(of: (Int, WatchPartyDeckEntry?).self) { group in
+            for (index, id) in imdbIDs.enumerated() {
+                group.addTask {
+                    do {
+                        let detail = try await OMDBDetailCache.shared.detail(for: id, using: omdb)
+                        return (index, WatchPartyDeckEntry(
+                            imdbID: detail.imdbID,
+                            title: detail.title,
+                            year: detail.year,
+                            type: "movie",
+                            poster: detail.poster
+                        ))
+                    } catch {
+                        req.logger.warning("OMDB detail failed for \(id) during shared deck: \(error)")
+                        return (index, nil)
+                    }
+                }
+            }
+            var indexed: [(Int, WatchPartyDeckEntry)] = []
+            for await (index, entry) in group {
+                if let entry { indexed.append((index, entry)) }
+            }
+            return indexed.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        entries.shuffle()
+        return entries
     }
 
     private func shuffleDeck(

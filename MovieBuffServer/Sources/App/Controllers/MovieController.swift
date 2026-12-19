@@ -294,7 +294,7 @@ struct MovieController: RouteCollection {
         return ids
     }
 
-    private static func resolveGenreID(named name: String, req: Request) async throws -> Int? {
+    static func resolveGenreID(named name: String, req: Request) async throws -> Int? {
         let service = try WatchModeService.make(for: req)
         let genres = try await WatchModeCache.shared.genres(using: service)
         req.logger.info("Browse: WatchMode catalog has \(genres.count) genres: \(genres.map(\.name).joined(separator: ", "))")

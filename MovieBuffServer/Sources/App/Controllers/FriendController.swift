@@ -417,4 +417,26 @@ struct FriendController: RouteCollection {
             throw Abort(.forbidden, reason: "You are not friends with this user")
         }
     }
+
+    /// Whether an accepted friendship exists between the two users (either direction).
+    /// Shared with other controllers (taste match, profiles).
+    static func acceptedFriendshipExists(
+        _ a: User.IDValue,
+        _ b: User.IDValue,
+        on db: any Database
+    ) async throws -> Bool {
+        try await Friendship.query(on: db)
+            .filter(\.$status == .accepted)
+            .group(.or) { group in
+                group.group(.and) { g in
+                    g.filter(\.$requester.$id == a)
+                    g.filter(\.$addressee.$id == b)
+                }
+                group.group(.and) { g in
+                    g.filter(\.$requester.$id == b)
+                    g.filter(\.$addressee.$id == a)
+                }
+            }
+            .first() != nil
+    }
 }

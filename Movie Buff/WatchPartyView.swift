@@ -153,6 +153,7 @@ struct WatchPartyBuilderView: View {
     @State private var selectedGenre: String?
     @State private var categories: [String] = []
     @State private var selected: [UUID: UserDTO] = [:]
+    @State private var onlyShared = false
     @State private var isStarting = false
     @State private var errorMessage: String?
 
@@ -169,6 +170,7 @@ struct WatchPartyBuilderView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         sourcePicker
                         if source == .genre { genrePicker }
+                        if source != .shuffle { sharedServicesToggle }
 
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
@@ -254,6 +256,23 @@ struct WatchPartyBuilderView: View {
         .buttonStyle(.plain)
     }
 
+    /// "Tonight" mode: only deal titles streamable on services everyone has.
+    private var sharedServicesToggle: some View {
+        Toggle(isOn: $onlyShared) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Only what we can all stream")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                Text("Builds the deck from services everyone in the party has (set yours in Profile → Edit).")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+        }
+        .tint(Theme.accent)
+        .padding(12)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+    }
+
     private var genrePicker: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Genre").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
@@ -293,7 +312,8 @@ struct WatchPartyBuilderView: View {
             let party = try await service.create(
                 inviteeIDs: Array(selected.keys),
                 source: source,
-                genre: source == .genre ? selectedGenre : nil
+                genre: source == .genre ? selectedGenre : nil,
+                onlyShared: onlyShared && source != .shuffle
             )
             onCreated(party)
             dismiss()
@@ -831,6 +851,11 @@ struct WatchPartySwipeView: View {
                 .lineLimit(1)
             Text("\(currentIndex + 1) / \(party.deck.count)")
                 .font(.caption).foregroundStyle(Theme.textTertiary)
+            if party.onlyShared == true {
+                Label("Everything here streams on services you all have", systemImage: "checkmark.circle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.gold)
+            }
         }
     }
 

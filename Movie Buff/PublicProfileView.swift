@@ -13,6 +13,7 @@ struct PublicProfileView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var profile: ProfileDTO?
+    @State private var tasteMatch: TasteMatchDTO?
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var selectedTab: ProfileTab = .saved
@@ -43,6 +44,9 @@ struct PublicProfileView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         header(profile)
                         actionRow(profile)
+                        if let tasteMatch, tasteMatch.hasEnoughData, !profile.isSelf {
+                            TasteMatchCard(match: tasteMatch, otherName: profile.user.displayLabel)
+                        }
                         statsBar(profile)
                         ProfileContentTabs(profile: profile, selectedTab: $selectedTab)
                     }
@@ -214,6 +218,10 @@ struct PublicProfileView: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+        // Taste match is additive — quietly absent on older servers or thin data.
+        if profile?.isSelf != true {
+            tasteMatch = try? await profileService.tasteMatch(userID: userID)
+        }
     }
 
     private func sendRequest(_ user: UserDTO) async {
@@ -223,6 +231,103 @@ struct PublicProfileView: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+// MARK: - Taste match
+
+/// One compact card: how much the viewer's taste overlaps with this profile's.
+struct TasteMatchCard: View {
+    let match: TasteMatchDTO
+    let otherName: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 14) {
+                scoreRing
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Taste match")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 0)
+            }
+            if !match.bothLoved.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("You both loved")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(match.bothLoved) { title in
+                                NavigationLink(value: MovieSummary(
+                                    title: title.title, year: nil, imdbID: title.imdbID,
+                                    type: nil, poster: title.poster
+                                )) {
+                                    AsyncImage(url: title.posterURL) { image in
+                                        image.resizable().scaledToFill()
+                                    } placeholder: {
+                                        Rectangle().fill(Theme.fill)
+                                            .overlay(
+                                                Text(title.title)
+                                                    .font(.system(size: 8))
+                                                    .foregroundStyle(Theme.textTertiary)
+                                                    .padding(2)
+                                            )
+                                    }
+                                    .frame(width: 52, height: 76)
+                                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(Theme.gold.opacity(0.3), lineWidth: 1)
+        )
+    }
+
+    private var scoreRing: some View {
+        ZStack {
+            Circle()
+                .stroke(Theme.fill, lineWidth: 5)
+            Circle()
+                .trim(from: 0, to: CGFloat(match.score) / 100)
+                .stroke(
+                    LinearGradient(colors: [Theme.gold, Theme.goldSoft],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    style: StrokeStyle(lineWidth: 5, lineCap: .round)
+                )
+                .rotationEffect(.degrees(-90))
+            Text("\(match.score)%")
+                .font(.caption.weight(.heavy))
+                .foregroundStyle(Theme.textPrimary)
+        }
+        .frame(width: 54, height: 54)
+    }
+
+    private var subtitle: String {
+        var parts: [String] = []
+        if match.sharedTitleCount > 0 {
+            parts.append("\(match.sharedTitleCount) shared title\(match.sharedTitleCount == 1 ? "" : "s")")
+        }
+        if !match.sharedInterests.isEmpty {
+            parts.append(match.sharedInterests.prefix(3).joined(separator: ", "))
+        }
+        if parts.isEmpty {
+            parts.append("You and \(otherName) are just getting started")
+        }
+        return parts.joined(separator: " · ")
     }
 }
 

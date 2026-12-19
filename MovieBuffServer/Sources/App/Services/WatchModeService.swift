@@ -70,7 +70,7 @@ struct WatchModeService {
         return try response.content.decode([WatchModeGenre].self)
     }
 
-    func listTitles(genreID: Int? = nil, page: Int = 1, sortBy: String = "popularity_desc") async throws -> WatchModeListTitlesResponse {
+    func listTitles(genreID: Int? = nil, sourceIDs: [Int]? = nil, page: Int = 1, sortBy: String = "popularity_desc") async throws -> WatchModeListTitlesResponse {
         let uri = URI(string: "\(Self.baseURL)/list-titles/")
         let response = try await client.get(uri) { req in
             var params: [String: String] = [
@@ -82,6 +82,10 @@ struct WatchModeService {
             if let genreID {
                 params["genres"] = String(genreID)
             }
+            if let sourceIDs, !sourceIDs.isEmpty {
+                params["source_ids"] = sourceIDs.map(String.init).joined(separator: ",")
+                params["regions"] = "US"
+            }
             try req.query.encode(params)
         }
         guard response.status == .ok else {
@@ -89,6 +93,27 @@ struct WatchModeService {
         }
         return try response.content.decode(WatchModeListTitlesResponse.self)
     }
+
+    /// The full catalog of streaming sources WatchMode knows about (ids + names).
+    /// Used to translate a user's service names into `source_ids` filters.
+    func sources() async throws -> [WatchModeNetworkSource] {
+        let uri = URI(string: "\(Self.baseURL)/sources/")
+        let response = try await client.get(uri) { req in
+            try req.query.encode(["apiKey": apiKey, "regions": "US"])
+        }
+        guard response.status == .ok else {
+            throw Abort(.badGateway, reason: "WatchMode sources catalog responded with \(response.status.code)")
+        }
+        return try response.content.decode([WatchModeNetworkSource].self)
+    }
+}
+
+/// One entry from WatchMode's `/sources/` catalog (distinct from a title's
+/// `WatchModeSource` availability entry).
+struct WatchModeNetworkSource: Content {
+    let id: Int
+    let name: String
+    let type: String?   // "sub" | "free" | "purchase" | "tve"
 }
 
 struct WatchModeDetails: Content {
@@ -194,10 +219,16 @@ actor WatchModeCache {
         let expiresAt: Date
     }
 
+    private struct SourcesEntry {
+        let sources: [WatchModeNetworkSource]
+        let expiresAt: Date
+    }
+
     private var titles: [String: TitleEntry] = [:]
     private var detailsOnly: [String: DetailsEntry] = [:]
     private var genresEntry: GenresEntry?
     private var lists: [String: ListEntry] = [:]
+    private var sourcesEntry: SourcesEntry?
 
     private let titleTTL: TimeInterval = 24 * 60 * 60          // 24 hours
     private let genresTTL: TimeInterval = 7 * 24 * 60 * 60     // 7 days
@@ -242,6 +273,28 @@ actor WatchModeCache {
         }
         let fresh = try await service.listTitles(genreID: genreID, page: page)
         lists[key] = ListEntry(response: fresh, expiresAt: Date().addingTimeInterval(listTTL))
+        return fresh
+    }
+
+    /// Source-filtered title lists (the "everyone can stream it" decks). Cached by the
+    /// full filter so different parties with the same services share entries.
+    func listTitles(genreID: Int?, sourceIDs: [Int], page: Int, using service: WatchModeService) async throws -> WatchModeListTitlesResponse {
+        let key = "src:\(sourceIDs.sorted().map(String.init).joined(separator: "-"))|g:\(genreID.map(String.init) ?? "-")|\(page)"
+        if let entry = lists[key], entry.expiresAt > Date() {
+            return entry.response
+        }
+        let fresh = try await service.listTitles(genreID: genreID, sourceIDs: sourceIDs, page: page)
+        lists[key] = ListEntry(response: fresh, expiresAt: Date().addingTimeInterval(listTTL))
+        return fresh
+    }
+
+    /// The `/sources/` catalog, cached for a week (it changes rarely).
+    func sources(using service: WatchModeService) async throws -> [WatchModeNetworkSource] {
+        if let entry = sourcesEntry, entry.expiresAt > Date() {
+            return entry.sources
+        }
+        let fresh = try await service.sources()
+        sourcesEntry = SourcesEntry(sources: fresh, expiresAt: Date().addingTimeInterval(genresTTL))
         return fresh
     }
 

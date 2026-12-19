@@ -6,6 +6,8 @@ struct User: Codable, Identifiable, Hashable {
     let displayName: String?
     var name: String?
     var interests: [String]?
+    /// Streaming services the user subscribes to (canonical `StreamingServiceOptions` names).
+    var services: [String]?
     let isPremium: Bool?
     let subscriptionExpiresAt: Date?
     let subscriptionProvider: String?
@@ -139,6 +141,8 @@ struct UserDTO: Codable, Identifiable, Hashable {
     let displayName: String?
     let name: String?
     var interests: [String]?
+    /// Streaming services the user subscribes to (canonical names from `StreamingServiceOptions`).
+    var services: [String]?
     var bio: String?
     var isPublic: Bool?
     var avatarBase64: String?
@@ -289,6 +293,8 @@ struct WatchPartyDTO: Codable, Identifiable, Hashable {
     let genre: String?
     let status: String
     let deck: [WatchPartyDeckEntry]
+    /// True when the deck only contains titles everyone can stream (older servers omit it).
+    let onlyShared: Bool?
     let matchedImdbID: String?
     /// The current user's own participant status.
     let myStatus: String
@@ -371,6 +377,8 @@ struct CreateWatchPartyRequest: Codable {
     let inviteeIDs: [UUID]
     let source: String
     let genre: String?
+    /// Only deal titles streamable on services everyone in the party has.
+    let onlyShared: Bool?
 }
 
 struct InviteMoreRequest: Codable {
@@ -495,6 +503,64 @@ struct StreamingSource: Codable, Hashable, Identifiable {
         case "buy":                 return 4
         default:                    return 5
         }
+    }
+
+    /// Whether this source is one of the user's own services ("My services" in the profile).
+    func isOn(services: [String]) -> Bool {
+        StreamingServiceOptions.matches(sourceName: name, services: services)
+    }
+}
+
+/// The canonical streaming services a user can mark as "mine" in their profile.
+/// Mirrors the server's `StreamingCatalog` — keep the two lists in sync.
+enum StreamingServiceOptions {
+    static let all: [String] = [
+        "Netflix", "Hulu", "Max", "Disney+", "Prime Video", "Apple TV+",
+        "Paramount+", "Peacock", "Starz", "AMC+", "Crunchyroll",
+        "Tubi", "Pluto TV", "MUBI", "Shudder", "Criterion Channel",
+    ]
+
+    /// Normalized aliases per canonical name; matching is exact, or prefix for
+    /// aliases ≥4 chars (so "Peacock Premium" matches "Peacock" but "Max" stays exact).
+    private static let aliases: [String: [String]] = [
+        "Netflix": ["netflix"],
+        "Hulu": ["hulu"],
+        "Max": ["max", "hbomax", "hbo"],
+        "Disney+": ["disney+", "disneyplus"],
+        "Prime Video": ["primevideo", "amazonprimevideo", "amazonprime"],
+        "Apple TV+": ["appletv+", "appletvplus"],
+        "Paramount+": ["paramount+", "paramountplus"],
+        "Peacock": ["peacock"],
+        "Starz": ["starz"],
+        "AMC+": ["amc+", "amcplus"],
+        "Crunchyroll": ["crunchyroll"],
+        "Tubi": ["tubi", "tubitv"],
+        "Pluto TV": ["plutotv"],
+        "MUBI": ["mubi"],
+        "Shudder": ["shudder"],
+        "Criterion Channel": ["criterionchannel", "thecriterionchannel"],
+    ]
+
+    /// Keep "+" while normalizing — it distinguishes "Apple TV+" from the
+    /// "Apple TV" purchase storefront.
+    private static func normalize(_ name: String) -> String {
+        name.lowercased().filter { !$0.isWhitespace && $0 != "." }
+    }
+
+    static func canonicalName(forSource sourceName: String) -> String? {
+        let normalized = normalize(sourceName)
+        for (canonical, keys) in aliases {
+            for key in keys {
+                if normalized == key { return canonical }
+                if key.count >= 4 && normalized.hasPrefix(key) { return canonical }
+            }
+        }
+        return nil
+    }
+
+    static func matches(sourceName: String, services: [String]) -> Bool {
+        guard let canonical = canonicalName(forSource: sourceName) else { return false }
+        return services.contains { $0.caseInsensitiveCompare(canonical) == .orderedSame }
     }
 }
 
@@ -672,10 +738,59 @@ struct UpdateProfileInfoRequest: Codable {
     let bio: String?
     let name: String?
     let interests: [String]?
+    let services: [String]?
     let isPublic: Bool?
     let savedVisibility: String?
     let commentsVisibility: String?
     let ratingsVisibility: String?
+}
+
+// MARK: - Taste match & Wrapped
+
+struct TasteMatchDTO: Codable, Hashable {
+    let score: Int
+    let hasEnoughData: Bool
+    let sharedTitleCount: Int
+    let sharedInterests: [String]
+    let bothLoved: [TasteMatchTitleDTO]
+}
+
+struct TasteMatchTitleDTO: Codable, Identifiable, Hashable {
+    let imdbID: String
+    let title: String
+    let poster: String?
+
+    var id: String { imdbID }
+    var posterURL: URL? {
+        guard let poster, poster != "N/A" else { return nil }
+        return URL(string: poster)
+    }
+}
+
+struct WrappedDTO: Codable, Hashable {
+    let year: Int
+    let totalWatched: Int
+    let totalSaved: Int
+    let thumbsUp: Int
+    let thumbsDown: Int
+    let busiestMonth: String?
+    let busiestMonthCount: Int
+    let topGenre: String?
+    let firstWatch: WrappedTitleDTO?
+    let posterWall: [WrappedTitleDTO]
+}
+
+struct WrappedTitleDTO: Codable, Identifiable, Hashable {
+    let imdbID: String
+    let title: String
+    let poster: String?
+    let date: Date?
+
+    var id: String { imdbID }
+    var posterURL: URL? {
+        guard let poster, poster != "N/A" else { return nil }
+        return URL(string: poster)
+    }
 }
 
 struct UploadAvatarRequest: Codable {

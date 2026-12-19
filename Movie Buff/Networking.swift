@@ -446,14 +446,15 @@ struct WatchPartyService {
         try await client.request(path: "/watch-parties", authorized: true)
     }
 
-    func create(inviteeIDs: [UUID], source: WatchPartySource, genre: String?) async throws -> WatchPartyDTO {
+    func create(inviteeIDs: [UUID], source: WatchPartySource, genre: String?, onlyShared: Bool = false) async throws -> WatchPartyDTO {
         try await client.request(
             path: "/watch-parties",
             method: "POST",
             body: CreateWatchPartyRequest(
                 inviteeIDs: inviteeIDs,
                 source: source.rawValue,
-                genre: genre
+                genre: genre,
+                onlyShared: onlyShared
             ),
             authorized: true
         )
@@ -682,6 +683,7 @@ struct ProfileService {
         bio: String? = nil,
         name: String? = nil,
         interests: [String]? = nil,
+        services: [String]? = nil,
         isPublic: Bool? = nil,
         savedVisibility: String? = nil,
         commentsVisibility: String? = nil,
@@ -694,11 +696,29 @@ struct ProfileService {
                 bio: bio,
                 name: name,
                 interests: interests,
+                services: services,
                 isPublic: isPublic,
                 savedVisibility: savedVisibility,
                 commentsVisibility: commentsVisibility,
                 ratingsVisibility: ratingsVisibility
             ),
+            authorized: true
+        )
+    }
+
+    /// Taste compatibility between the signed-in user and another profile.
+    func tasteMatch(userID: UUID) async throws -> TasteMatchDTO {
+        try await client.request(
+            path: "/profile/\(userID.uuidString)/taste-match",
+            authorized: true
+        )
+    }
+
+    /// The signed-in user's year-in-review stats.
+    func wrapped(year: Int? = nil) async throws -> WrappedDTO {
+        try await client.request(
+            path: "/profile/me/wrapped",
+            query: year.map { [URLQueryItem(name: "year", value: String($0))] } ?? [],
             authorized: true
         )
     }

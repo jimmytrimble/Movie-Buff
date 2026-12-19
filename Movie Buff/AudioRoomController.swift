@@ -48,8 +48,17 @@ final class AudioRoomController {
 
         status = .connecting
         try await room.connect(url: url, token: token)
-        try await room.localParticipant.setMicrophone(enabled: true)
-        isMuted = false
+        do {
+            try await room.localParticipant.setMicrophone(enabled: true)
+            isMuted = false
+        } catch {
+            // Mic failed (usually permission denied) — stay in the room as a listener.
+            isMuted = true
+            Toasts.shared.show(
+                "You're listening only — allow microphone access in Settings to talk.",
+                icon: "mic.slash.fill"
+            )
+        }
         status = .connected
         refresh()
     }

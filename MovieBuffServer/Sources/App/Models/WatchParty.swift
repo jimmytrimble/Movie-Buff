@@ -30,6 +30,8 @@ final class WatchParty: Model, @unchecked Sendable {
     @Field(key: "source") var source: String
     @OptionalField(key: "genre") var genre: String?
     @Field(key: "deck_json") var deckJSON: String
+    /// True when the deck was restricted to services every participant has ("Tonight" mode).
+    @OptionalField(key: "only_shared") var onlyShared: Bool?
     @Field(key: "status") var status: String
     @OptionalField(key: "matched_imdb_id") var matchedImdbID: String?
     @Children(for: \.$party) var participants: [WatchPartyParticipant]
@@ -42,12 +44,14 @@ final class WatchParty: Model, @unchecked Sendable {
         hostID: User.IDValue,
         source: WatchPartySource,
         genre: String?,
-        deckJSON: String
+        deckJSON: String,
+        onlyShared: Bool = false
     ) {
         self.$host.id = hostID
         self.source = source.rawValue
         self.genre = genre
         self.deckJSON = deckJSON
+        self.onlyShared = onlyShared
         self.status = WatchPartyStatus.lobby.rawValue
     }
 }

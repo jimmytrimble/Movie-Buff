@@ -2,6 +2,8 @@ import SwiftUI
 import GroupActivities
 #if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
 #endif
 
 /// A SharePlay activity that gets everyone on a FaceTime call onto the same title in the
@@ -38,6 +40,10 @@ enum StreamingLauncher {
             }
         } else if let webURL {
             UIApplication.shared.open(webURL)
+        }
+        #elseif canImport(AppKit)
+        if let url = webURL ?? appURL {
+            NSWorkspace.shared.open(url)
         }
         #endif
     }

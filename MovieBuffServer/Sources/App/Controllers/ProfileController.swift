@@ -50,6 +50,9 @@ struct ProfileController: RouteCollection {
         if let interests = body.interests {
             user.interests = InterestTags.serialize(interests)
         }
+        if let services = body.services {
+            user.services = InterestTags.serialize(services)
+        }
         if let isPublic = body.isPublic {
             user.isPublic = isPublic
         }

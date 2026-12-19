@@ -23,6 +23,10 @@ struct CommunityRoomController: RouteCollection {
 
     // MARK: - List
 
+    /// Rooms whose host vanished (app killed, crash) would stay "live" forever;
+    /// treat anything older than this as abandoned and end it lazily.
+    static let staleRoomAge: TimeInterval = 12 * 60 * 60
+
     @Sendable
     func list(req: Request) async throws -> [CommunityRoomDTO] {
         let (community, _, user) = try await load(req)
@@ -33,7 +37,19 @@ struct CommunityRoomController: RouteCollection {
             .with(\.$host)
             .sort(\.$createdAt, .descending)
             .all()
-        return try rooms.map { try CommunityRoomDTO($0, callerID: callerID) }
+
+        // Lazily sweep abandoned rooms out of the listing.
+        let cutoff = Date().addingTimeInterval(-Self.staleRoomAge)
+        var live: [CommunityRoom] = []
+        for room in rooms {
+            if let created = room.createdAt, created < cutoff {
+                room.status = CommunityRoomStatus.ended.rawValue
+                try? await room.save(on: req.db)
+            } else {
+                live.append(room)
+            }
+        }
+        return try live.map { try CommunityRoomDTO($0, callerID: callerID) }
     }
 
     // MARK: - Create
@@ -50,6 +66,16 @@ struct CommunityRoomController: RouteCollection {
             throw Abort(.badRequest, reason: "Give your room a title (up to 80 characters).")
         }
 
+        // One live room per host per community: if they already have one (e.g. the app
+        // died before they entered it), put them back in it instead of stacking duplicates.
+        if let existing = try await CommunityRoom.query(on: req.db)
+            .filter(\.$community.$id == community.requireID())
+            .filter(\.$host.$id == user.requireID())
+            .filter(\.$status == CommunityRoomStatus.live.rawValue)
+            .first() {
+            return try tokenResponse(for: existing, user: user, canPublish: true, canModerate: true)
+        }
+
         let room = CommunityRoom(
             communityID: try community.requireID(),
             hostID: try user.requireID(),
@@ -64,11 +90,11 @@ struct CommunityRoomController: RouteCollection {
 
     @Sendable
     func join(req: Request) async throws -> JoinRoomResponse {
-        let (_, membership, user) = try await load(req)
+        let (community, membership, user) = try await load(req)
         try requirePremium(user)
         try requireMember(membership)
 
-        let room = try await findRoom(req)
+        let room = try await findRoom(req, in: community)
         guard room.status == CommunityRoomStatus.live.rawValue else {
             throw Abort(.gone, reason: "This room has ended.")
         }
@@ -85,8 +111,8 @@ struct CommunityRoomController: RouteCollection {
 
     @Sendable
     func end(req: Request) async throws -> HTTPStatus {
-        let (_, membership, user) = try await load(req)
-        let room = try await findRoom(req)
+        let (community, membership, user) = try await load(req)
+        let room = try await findRoom(req, in: community)
         let userID = try user.requireID()
         guard room.$host.id == userID || isCommunityModerator(membership) else {
             throw Abort(.forbidden, reason: "Only the host or a moderator can end this room.")
@@ -136,8 +162,8 @@ struct CommunityRoomController: RouteCollection {
     /// Validates that the caller can moderate this room and returns the target user.
     /// Nobody can moderate themselves or the room's host.
     private func moderationTarget(_ req: Request) async throws -> (CommunityRoom, UUID) {
-        let (_, membership, user) = try await load(req)
-        let room = try await findRoom(req)
+        let (community, membership, user) = try await load(req)
+        let room = try await findRoom(req, in: community)
         let callerID = try user.requireID()
         guard room.$host.id == callerID || isCommunityModerator(membership) else {
             throw Abort(.forbidden, reason: "Only the host or a moderator can do that.")
@@ -195,12 +221,16 @@ struct CommunityRoomController: RouteCollection {
         }
     }
 
-    private func findRoom(_ req: Request) async throws -> CommunityRoom {
+    /// Looks up the room, scoped to the community in the URL. The scoping is a security
+    /// requirement: membership/moderator checks run against `:communityID`, so a room
+    /// from any other community must 404 rather than inherit those privileges.
+    private func findRoom(_ req: Request, in community: Community) async throws -> CommunityRoom {
         guard let roomID = req.parameters.get("roomID", as: UUID.self) else {
             throw Abort(.badRequest, reason: "Invalid roomID")
         }
         guard let room = try await CommunityRoom.query(on: req.db)
             .filter(\.$id == roomID)
+            .filter(\.$community.$id == community.requireID())
             .with(\.$host)
             .first() else {
             throw Abort(.notFound)
