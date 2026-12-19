@@ -9,6 +9,8 @@ struct TheatersView: View {
 
     @State private var suggested: [CommunityDTO] = []
     @State private var all: [CommunityDTO] = []
+    @State private var proposals: [CommunityProposalDTO] = []
+    @State private var showingPropose = false
     @State private var searchText = ""
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -57,6 +59,70 @@ struct TheatersView: View {
             MovieDetailView(imdbID: movie.imdbID)
         }
         .task { if !auth.isGuest { await load() } }
+        .sheet(isPresented: $showingPropose) {
+            ProposeCommunitySheet(
+                categories: Array(Set(all.map(\.category))).sorted()
+            ) { proposal in
+                proposals.insert(proposal, at: 0)
+            }
+        }
+    }
+
+    // MARK: - Proposals (Phase 1b)
+
+    /// User-proposed communities gathering votes, plus the door to propose your own.
+    private var proposalsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                SectionHeader("Up for a vote")
+                Spacer()
+                Button { showingPropose = true } label: {
+                    Label("Propose", systemImage: "lightbulb.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Theme.onAccent)
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(Theme.accentGradient, in: Capsule())
+                }
+                .buttonStyle(PressableButtonStyle())
+            }
+            if proposals.isEmpty {
+                Text("Dreaming of a community we don't have yet? Propose it — it goes live once 5 people vote for it.")
+                    .font(.caption).foregroundStyle(Theme.textSecondary)
+            } else {
+                ForEach(proposals) { proposal in
+                    CommunityProposalRow(
+                        proposal: proposal,
+                        onVote: { Task { await vote(proposal) } },
+                        onWithdraw: proposal.isMine ? { Task { await withdraw(proposal) } } : nil
+                    )
+                }
+            }
+        }
+    }
+
+    private func vote(_ proposal: CommunityProposalDTO) async {
+        do {
+            let updated = try await service.voteProposal(proposal.id)
+            if updated.votes >= updated.required {
+                proposals.removeAll { $0.id == updated.id }
+                Toasts.shared.show("🎉 \(updated.name) is live — you're in!", icon: "party.popper.fill")
+                await load()
+            } else if let idx = proposals.firstIndex(where: { $0.id == updated.id }) {
+                proposals[idx] = updated
+            }
+            Haptics.light()
+        } catch {
+            Toasts.shared.showError(error)
+        }
+    }
+
+    private func withdraw(_ proposal: CommunityProposalDTO) async {
+        do {
+            try await service.withdrawProposal(proposal.id)
+            proposals.removeAll { $0.id == proposal.id }
+        } catch {
+            Toasts.shared.showError(error)
+        }
     }
 
     private var content: some View {
@@ -79,6 +145,10 @@ struct TheatersView: View {
                             }
                         }
                     }
+                }
+
+                if searchText.isEmpty {
+                    proposalsSection
                 }
 
                 VStack(alignment: .leading, spacing: 0) {
@@ -141,9 +211,11 @@ struct TheatersView: View {
         defer { isLoading = false }
         async let suggestedTask = try? await service.suggested()
         async let allTask = try? await service.list()
-        let (s, a) = await (suggestedTask, allTask)
+        async let proposalsTask = try? await service.proposals()
+        let (s, a, p) = await (suggestedTask, allTask, proposalsTask)
         if let s { suggested = s }
         if let a { all = a }
+        if let p { proposals = p }
         if a == nil && all.isEmpty {
             errorMessage = "Couldn't load communities. Pull to refresh."
         } else {
@@ -253,9 +325,14 @@ struct CommunityDetailView: View {
 
     @State private var rooms: [CommunityRoomDTO] = []
     @State private var events: [CommunityEventDTO] = []
+    @State private var parties: [WatchPartyDTO] = []
+    /// A community party the user just opened/joined — pushes the swiping session.
+    @State private var activeParty: WatchPartyDTO?
+    @State private var isPartyWorking = false
     @State private var showingPlanEvent = false
     @State private var showingCreateRoom = false
     @State private var showingPaywall = false
+    @State private var paywallReason = "Audio rooms are a Premium feature."
     @State private var activeRoom: JoinRoomResponse?
     /// Room created from the sheet, presented once the sheet finishes dismissing.
     @State private var pendingRoom: JoinRoomResponse?
@@ -276,6 +353,7 @@ struct CommunityDetailView: View {
                 if current.isMember {
                     chatSection
                     eventsSection
+                    partiesSection
                     roomsSection
                 }
                 section(title: "About") {
@@ -335,7 +413,12 @@ struct CommunityDetailView: View {
             CreateRoomSheet { title in await createRoom(title) }
         }
         .sheet(isPresented: $showingPaywall) {
-            PaywallView(reason: "Audio rooms are a Premium feature.")
+            PaywallView(reason: paywallReason)
+        }
+        .navigationDestination(item: $activeParty) { party in
+            if let uid = auth.user?.id {
+                WatchPartyRootView(party: party, currentUserID: uid)
+            }
         }
         .sheet(isPresented: $showingPlanEvent) {
             PlanPremiereSheet { title, imdbID, poster, startsAt in
@@ -355,6 +438,7 @@ struct CommunityDetailView: View {
             await refresh()
             await loadRooms()
             await loadEvents()
+            await loadParties()
         }
     }
 
@@ -424,6 +508,120 @@ struct CommunityDetailView: View {
             events.removeAll { $0.id == event.id }
         } catch {
             Toasts.shared.showError(error)
+        }
+    }
+
+    // MARK: - Community watch parties
+
+    private var partiesSection: some View {
+        section(title: "Watch parties") {
+            VStack(alignment: .leading, spacing: 10) {
+                if parties.isEmpty {
+                    Text("Can't pick a movie? Start an open party — any member can hop in and swipe until you all match.")
+                        .font(.caption).foregroundStyle(Theme.textSecondary)
+                } else {
+                    ForEach(parties) { party in
+                        communityPartyRow(party)
+                    }
+                }
+                Button { startCommunityParty() } label: {
+                    Group {
+                        if isPartyWorking { ProgressView().tint(Theme.textPrimary) }
+                        else { Label("Start a watch party", systemImage: "popcorn.fill") }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity).padding(.vertical, 11)
+                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .foregroundStyle(Theme.textPrimary)
+                }
+                .buttonStyle(PressableButtonStyle())
+                .disabled(isPartyWorking)
+            }
+        }
+    }
+
+    private func communityPartyRow(_ party: WatchPartyDTO) -> some View {
+        let iAmIn = party.myStatusEnum == .ready || party.isHost
+        let swiping = party.readyParticipants.count
+        return Button { openOrJoinParty(party, iAmIn: iAmIn) } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle().fill(Theme.accentGradient).frame(width: 40, height: 40)
+                    Image(systemName: "popcorn.fill").font(.headline).foregroundStyle(Theme.onAccent)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(party.hostLabel)'s party")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
+                    Text(party.statusEnum == .matched
+                         ? "They found their movie 🎬"
+                         : "\(swiping) swiping · \(party.genre?.capitalized ?? "Surprise mix")")
+                        .font(.caption).foregroundStyle(Theme.textSecondary)
+                }
+                Spacer()
+                if party.statusEnum != .matched || iAmIn {
+                    Text(iAmIn ? "Open" : "Join")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(iAmIn ? Theme.textPrimary : Theme.onAccent)
+                        .padding(.horizontal, 14).padding(.vertical, 7)
+                        .background(iAmIn ? AnyShapeStyle(Theme.fill) : AnyShapeStyle(Theme.accentGradient),
+                                    in: Capsule())
+                }
+            }
+            .flatListRow(inset: 0)
+        }
+        .buttonStyle(.plain)
+        .disabled(isPartyWorking || (party.statusEnum == .matched && !iAmIn))
+    }
+
+    private func loadParties() async {
+        guard current.isMember else { return }
+        parties = (try? await service.listParties(current.id)) ?? parties
+    }
+
+    private func startCommunityParty() {
+        guard auth.isPremium else {
+            paywallReason = "Watch parties are a Premium feature."
+            showingPaywall = true
+            return
+        }
+        isPartyWorking = true
+        Task {
+            defer { isPartyWorking = false }
+            do {
+                let party = try await service.createParty(current.id, genre: nil)
+                if let idx = parties.firstIndex(where: { $0.id == party.id }) {
+                    parties[idx] = party   // server handed back an existing live party
+                } else {
+                    parties.insert(party, at: 0)
+                }
+                activeParty = party
+            } catch {
+                Toasts.shared.showError(error)
+            }
+        }
+    }
+
+    private func openOrJoinParty(_ party: WatchPartyDTO, iAmIn: Bool) {
+        guard auth.isPremium else {
+            paywallReason = "Watch parties are a Premium feature."
+            showingPaywall = true
+            return
+        }
+        isPartyWorking = true
+        Task {
+            defer { isPartyWorking = false }
+            do {
+                let fresh = iAmIn
+                    ? party
+                    : try await service.joinParty(current.id, partyID: party.id)
+                if let idx = parties.firstIndex(where: { $0.id == fresh.id }) {
+                    parties[idx] = fresh
+                }
+                activeParty = fresh
+                Haptics.light()
+            } catch {
+                Toasts.shared.showError(error)
+            }
         }
     }
 
@@ -601,6 +799,7 @@ struct CommunityDetailView: View {
             Haptics.success()
             await loadRooms()   // the rooms section appears as soon as they're a member
             await loadEvents()
+            await loadParties()
         } catch {
             Toasts.shared.showError(error)
         }
@@ -645,6 +844,183 @@ struct CommunityDetailView: View {
             pendingRoom = join   // presented by the create sheet's onDismiss
         } catch {
             Toasts.shared.showError(error)
+        }
+    }
+}
+
+// MARK: - Proposals (Phase 1b)
+
+/// A proposed community: swatch, pitch, and a vote control with progress toward go-live.
+private struct CommunityProposalRow: View {
+    let proposal: CommunityProposalDTO
+    let onVote: () -> Void
+    let onWithdraw: (() -> Void)?
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(CommunityArt.gradient(proposal.coverColorHex))
+                    .frame(width: 44, height: 44)
+                Image(systemName: "lightbulb.fill")
+                    .font(.subheadline).foregroundStyle(.white.opacity(0.9))
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(proposal.name)
+                    .font(.subheadline.weight(.bold)).foregroundStyle(Theme.textPrimary)
+                Text(proposal.description)
+                    .font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(2)
+                HStack(spacing: 8) {
+                    ProgressView(value: Double(min(proposal.votes, proposal.required)),
+                                 total: Double(max(1, proposal.required)))
+                        .tint(Theme.gold)
+                        .frame(maxWidth: 80)
+                    Text("\(proposal.votes)/\(proposal.required) · by \(proposal.creatorName)")
+                        .font(.system(size: 10)).foregroundStyle(Theme.textTertiary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            Button(action: onVote) {
+                VStack(spacing: 2) {
+                    Image(systemName: proposal.iVoted ? "checkmark" : "arrowshape.up.fill")
+                    Text(proposal.iVoted ? "Voted" : "Vote")
+                }
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(proposal.iVoted ? Theme.gold : Theme.onAccent)
+                .frame(width: 52, height: 46)
+                .background(proposal.iVoted
+                            ? AnyShapeStyle(Theme.gold.opacity(0.14))
+                            : AnyShapeStyle(Theme.accentGradient),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(12)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
+        .contextMenu {
+            if let onWithdraw {
+                Button(role: .destructive, action: onWithdraw) {
+                    Label("Withdraw proposal", systemImage: "trash")
+                }
+            }
+        }
+    }
+}
+
+/// Pitch a new community. It opens for everyone once 5 people vote for it.
+private struct ProposeCommunitySheet: View {
+    let categories: [String]
+    let onCreated: (CommunityProposalDTO) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var category = ""
+    @State private var pitch = ""
+    @State private var isWorking = false
+
+    private let service = CommunityService()
+    private var options: [String] {
+        categories.isEmpty ? ["Franchise", "Genre", "Movies", "TV Shows"] : categories
+    }
+    private var canSubmit: Bool {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3
+            && pitch.trimmingCharacters(in: .whitespacesAndNewlines).count >= 10
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.backgroundGradient.ignoresSafeArea()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Pitch a community you wish existed. It goes live for everyone — with you as its owner — once 5 people vote for it.")
+                            .font(.subheadline).foregroundStyle(Theme.textSecondary)
+
+                        TextField("", text: $name,
+                                  prompt: Text("Name — e.g. “Korean Thrillers”").foregroundColor(.gray))
+                            .padding(14)
+                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
+                            .foregroundStyle(Theme.textPrimary)
+
+                        HStack {
+                            Text("Category").font(.subheadline).foregroundStyle(Theme.textPrimary)
+                            Spacer()
+                            Picker("Category", selection: $category) {
+                                ForEach(options, id: \.self) { Text($0).tag($0) }
+                            }
+                            .pickerStyle(.menu)
+                            .tint(Theme.accent)
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 6)
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
+
+                        TextField("", text: $pitch,
+                                  prompt: Text("What's it about, and who's it for?").foregroundColor(.gray),
+                                  axis: .vertical)
+                            .lineLimit(3...6)
+                            .padding(14)
+                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
+                            .foregroundStyle(Theme.textPrimary)
+
+                        Button { submit() } label: {
+                            Group {
+                                if isWorking { ProgressView().tint(Theme.onAccent) }
+                                else { Label("Put it up for a vote", systemImage: "lightbulb.fill") }
+                            }
+                            .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 13)
+                            .background(canSubmit ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(Theme.fill),
+                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .foregroundStyle(canSubmit ? Theme.onAccent : Theme.textTertiary)
+                        }
+                        .buttonStyle(PressableButtonStyle())
+                        .disabled(!canSubmit || isWorking)
+
+                        Text("Proposals follow the community guidelines and are reviewed by our team.")
+                            .font(.caption2).foregroundStyle(Theme.textTertiary)
+                    }
+                    .padding()
+                }
+            }
+            .navigationTitle("Propose a community")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }.foregroundStyle(Theme.accent)
+                }
+            }
+            .onAppear { if category.isEmpty { category = options.first ?? "Community" } }
+        }
+    }
+
+    private func submit() {
+        guard canSubmit, !isWorking else { return }
+        isWorking = true
+        Task {
+            defer { isWorking = false }
+            // Same on-device screen the chat uses — catch obvious bad-faith pitches early.
+            if await ContentScreen.shouldBlock(name + "\n" + pitch) {
+                Toasts.shared.show("Let's keep it friendly — try a different name or pitch.", icon: "hand.raised")
+                return
+            }
+            do {
+                let proposal = try await service.propose(
+                    name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                    description: pitch.trimmingCharacters(in: .whitespacesAndNewlines),
+                    category: category
+                )
+                onCreated(proposal)
+                Toasts.shared.show("Your proposal is up — rally 4 more votes!", icon: "lightbulb.fill")
+                dismiss()
+            } catch {
+                Toasts.shared.showError(error)
+            }
         }
     }
 }

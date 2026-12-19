@@ -70,6 +70,32 @@ struct CommunityDTO: Codable, Identifiable, Hashable {
     let hasAcceptedGuidelines: Bool
 }
 
+/// A user-proposed community gathering votes to go live (Phase 1b).
+struct CommunityProposalDTO: Codable, Identifiable, Hashable {
+    let id: UUID
+    let name: String
+    let description: String
+    let category: String
+    let coverColorHex: String
+    let creatorName: String
+    let votes: Int
+    let required: Int
+    let iVoted: Bool
+    let isMine: Bool
+    let createdAt: Date?
+}
+
+struct CreateCommunityProposalRequest: Codable {
+    let name: String
+    let description: String
+    let category: String?
+}
+
+/// Starting an open-join watch party inside a community.
+struct CreateCommunityPartyRequest: Codable {
+    let genre: String?
+}
+
 // MARK: - Audio rooms
 
 struct CommunityRoomDTO: Codable, Identifiable, Hashable {
@@ -304,6 +330,10 @@ struct WatchPartyDTO: Codable, Identifiable, Hashable {
     let iWantContinue: Bool
     let myVotedImdbIDs: [String]
     let createdAt: Date?
+    /// Set when this is a community party (open join for members). Optional so
+    /// older servers still decode.
+    let communityID: UUID?
+    let communityName: String?
 
     var statusEnum: WatchPartyStatus { WatchPartyStatus(rawValue: status) ?? .ended }
     var sourceEnum: WatchPartySource { WatchPartySource(rawValue: source) ?? .shuffle }

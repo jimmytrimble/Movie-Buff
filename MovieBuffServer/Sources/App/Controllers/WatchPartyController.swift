@@ -20,6 +20,169 @@ struct WatchPartyController: RouteCollection {
         premium.post(":partyID", "vote", use: vote)
         premium.post(":partyID", "continue", use: continueSwiping)
         premium.delete(":partyID", use: end)
+
+        // Community parties (Milestone 6): open-join parties inside a community.
+        // Listing is free for members (a tease); creating/joining is premium.
+        let community = routes
+            .grouped(UserToken.authenticator(), User.guardMiddleware())
+            .grouped("communities", ":communityID", "watch-parties")
+        community.get(use: listCommunityParties)
+        community.post(use: createCommunityParty)
+        community.post(":partyID", "join", use: joinCommunityParty)
+    }
+
+    // MARK: - Community parties
+
+    @Sendable
+    func listCommunityParties(req: Request) async throws -> [WatchPartyDTO] {
+        let (community, _, user) = try await loadCommunityMember(req)
+        let userID = try user.requireID()
+
+        let parties = try await WatchParty.query(on: req.db)
+            .filter(\.$community.$id == community.requireID())
+            .filter(\.$status != WatchPartyStatus.ended.rawValue)
+            .with(\.$host)
+            .with(\.$community)
+            .with(\.$participants) { $0.with(\.$user) }
+            .sort(\.$createdAt, .descending)
+            .limit(10)
+            .all()
+
+        var out: [WatchPartyDTO] = []
+        for party in parties {
+            out.append(try await makeDTO(party, currentUserID: userID, on: req.db))
+        }
+        return out
+    }
+
+    @Sendable
+    func createCommunityParty(req: Request) async throws -> WatchPartyDTO {
+        let (community, _, user) = try await loadCommunityMember(req)
+        let userID = try user.requireID()
+        try requirePremium(user)
+        let communityID = try community.requireID()
+        let body = (try? req.content.decode(CreateCommunityPartyRequest.self)) ?? .init(genre: nil)
+
+        // One live community party per host: hand their existing one back instead of stacking.
+        if let existing = try await WatchParty.query(on: req.db)
+            .filter(\.$community.$id == communityID)
+            .filter(\.$host.$id == userID)
+            .filter(\.$status != WatchPartyStatus.ended.rawValue)
+            .first() {
+            let fresh = try await loadFullParty(try existing.requireID(), on: req.db)
+            return try await makeDTO(fresh, currentUserID: userID, on: req.db)
+        }
+
+        let genre = body.genre?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let source: WatchPartySource = (genre?.isEmpty == false) ? .genre : .all
+        let deck = try await buildDeck(
+            source: source, genre: genre, participantIDs: [userID], on: req
+        )
+        guard !deck.isEmpty else {
+            throw Abort(.badRequest, reason: "No movies available for this selection")
+        }
+
+        let encoded = try JSONEncoder().encode(deck)
+        let party = WatchParty(
+            hostID: userID,
+            source: source,
+            genre: genre?.isEmpty == true ? nil : genre,
+            deckJSON: String(data: encoded, encoding: .utf8) ?? "[]",
+            communityID: communityID
+        )
+        try await party.save(on: req.db)
+        try await WatchPartyParticipant(
+            partyID: try party.requireID(), userID: userID, status: .ready, isHost: true
+        ).save(on: req.db)
+
+        let fresh = try await loadFullParty(try party.requireID(), on: req.db)
+        return try await makeDTO(fresh, currentUserID: userID, on: req.db)
+    }
+
+    @Sendable
+    func joinCommunityParty(req: Request) async throws -> WatchPartyDTO {
+        let (community, _, user) = try await loadCommunityMember(req)
+        let userID = try user.requireID()
+        try requirePremium(user)
+        guard let partyID = req.parameters.get("partyID", as: UUID.self) else {
+            throw Abort(.badRequest, reason: "Invalid partyID")
+        }
+        guard let party = try await WatchParty.query(on: req.db)
+            .filter(\.$id == partyID)
+            .filter(\.$community.$id == community.requireID())
+            .with(\.$host)
+            .with(\.$community)
+            .with(\.$participants, { $0.with(\.$user) })
+            .first() else {
+            throw Abort(.notFound)
+        }
+        guard party.status == WatchPartyStatus.lobby.rawValue
+                || party.status == WatchPartyStatus.active.rawValue else {
+            throw Abort(.badRequest, reason: "This party has already wrapped up")
+        }
+
+        if let mine = party.participants.first(where: { $0.$user.id == userID }) {
+            // Rejoin (or first join after being counted out).
+            if mine.status != WatchPartyParticipantStatus.ready.rawValue {
+                mine.status = WatchPartyParticipantStatus.ready.rawValue
+                try await mine.save(on: req.db)
+            }
+        } else {
+            let inPlay = party.participants.filter {
+                $0.status != WatchPartyParticipantStatus.declined.rawValue
+                    && $0.status != WatchPartyParticipantStatus.left.rawValue
+            }
+            guard inPlay.count < Self.maxPartySize else {
+                throw Abort(.badRequest, reason: "This party is full (\(Self.maxPartySize) people max)")
+            }
+            for p in inPlay {
+                if try await SafetyController.isBlockedBetween(userID, p.$user.id, on: req.db) {
+                    throw Abort(.forbidden, reason: "You can't join this party")
+                }
+            }
+            try await WatchPartyParticipant(
+                partyID: partyID, userID: userID, status: .ready, isHost: false
+            ).save(on: req.db)
+        }
+
+        // Community parties start themselves as soon as two people are in.
+        let fresh = try await loadFullParty(partyID, on: req.db)
+        if fresh.status == WatchPartyStatus.lobby.rawValue {
+            let readyCount = fresh.participants
+                .filter { $0.status == WatchPartyParticipantStatus.ready.rawValue }.count
+            if readyCount >= 2 {
+                fresh.status = WatchPartyStatus.active.rawValue
+                try await fresh.save(on: req.db)
+            }
+        }
+        return try await makeDTO(fresh, currentUserID: userID, on: req.db)
+    }
+
+    private func requirePremium(_ user: User) throws {
+        guard user.isPremium else {
+            throw Abort(.paymentRequired,
+                        reason: "This feature requires a Movie Buff premium subscription.")
+        }
+    }
+
+    /// Loads the community in the path and requires the caller to be an active member.
+    private func loadCommunityMember(_ req: Request) async throws -> (Community, CommunityMembership, User) {
+        let user = try req.auth.require(User.self)
+        let userID = try user.requireID()
+        guard let communityID = req.parameters.get("communityID", as: UUID.self) else {
+            throw Abort(.badRequest, reason: "Invalid communityID")
+        }
+        guard let community = try await Community.find(communityID, on: req.db) else {
+            throw Abort(.notFound)
+        }
+        guard let membership = try await CommunityMembership.query(on: req.db)
+            .filter(\.$community.$id == communityID)
+            .filter(\.$user.$id == userID)
+            .filter(\.$status == CommunityMemberStatus.active.rawValue)
+            .first() else {
+            throw Abort(.forbidden, reason: "Join the community to see its watch parties")
+        }
+        return (community, membership, user)
     }
 
     // MARK: - Listing
@@ -44,6 +207,7 @@ struct WatchPartyController: RouteCollection {
             .filter(\.$id ~~ partyIDs)
             .filter(\.$status != WatchPartyStatus.ended.rawValue)
             .with(\.$host)
+            .with(\.$community)
             .with(\.$participants) { $0.with(\.$user) }
             .sort(\.$createdAt, .descending)
             .all()
@@ -398,6 +562,7 @@ struct WatchPartyController: RouteCollection {
         let party = try await WatchParty.query(on: db)
             .filter(\.$id == partyID)
             .with(\.$host)
+            .with(\.$community)
             .with(\.$participants) { $0.with(\.$user) }
             .first()
         guard let party else {
@@ -462,7 +627,9 @@ struct WatchPartyController: RouteCollection {
             isHost: mine?.isHost ?? false,
             iWantContinue: mine?.wantsContinue ?? false,
             myVotedImdbIDs: myVotes.map(\.imdbID),
-            createdAt: party.createdAt
+            createdAt: party.createdAt,
+            communityID: party.$community.id,
+            communityName: party.$community.value.flatMap { $0?.name }
         )
     }
 

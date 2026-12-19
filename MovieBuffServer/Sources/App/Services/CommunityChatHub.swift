@@ -52,6 +52,12 @@ actor CommunityChatHub {
     func participantCount(community: UUID) -> Int {
         rooms[community]?.count ?? 0
     }
+
+    /// Users with a live socket in this room right now — they see mentions instantly,
+    /// so they're skipped when sending mention pushes.
+    func connectedUserIDs(community: UUID) -> Set<UUID> {
+        Set(rooms[community]?.values.map(\.userID) ?? [])
+    }
 }
 
 /// Server-side content gate for chat. Deny-list comes from the CHAT_DENYLIST env var

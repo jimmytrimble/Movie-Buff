@@ -147,9 +147,58 @@ struct CommunityChatController: RouteCollection {
             await CommunityChatHub.shared.broadcast(
                 community: communityID, authorID: userID, frame: ChatFrame.message(dto)
             )
+            await notifyMentions(
+                in: content, communityID: communityID,
+                authorID: userID, authorName: displayName, req: req
+            )
         } catch {
             req.logger.warning("Chat message save failed: \(error)")
             try? await ws.send(ChatFrame.error("Couldn't send that — try again."))
+        }
+    }
+
+    /// Pushes "X mentioned you" to members whose display name appears after an "@"
+    /// in the message. Members with a live socket in the room are skipped (they see
+    /// it instantly), as are blocked pairs — the hub never delivered it to them.
+    private func notifyMentions(
+        in content: String,
+        communityID: UUID,
+        authorID: UUID,
+        authorName: String,
+        req: Request
+    ) async {
+        guard content.contains("@") else { return }
+        let lowered = content.lowercased()
+        do {
+            guard let community = try await Community.find(communityID, on: req.db) else { return }
+            let memberships = try await CommunityMembership.query(on: req.db)
+                .filter(\.$community.$id == communityID)
+                .filter(\.$status == CommunityMemberStatus.active.rawValue)
+                .with(\.$user)
+                .limit(500)
+                .all()
+            let hidden = try await hiddenUserIDs(for: authorID, on: req.db)
+            let online = await CommunityChatHub.shared.connectedUserIDs(community: communityID)
+
+            for membership in memberships {
+                let member = membership.user
+                guard let memberID = member.id,
+                      memberID != authorID,
+                      !hidden.contains(memberID),
+                      !online.contains(memberID) else { continue }
+                let name = member.displayName.trimmingCharacters(in: .whitespaces)
+                guard name.count >= 2, lowered.contains("@" + name.lowercased()) else { continue }
+                await PushService.sendCommunityMention(
+                    recipientID: memberID,
+                    senderDisplayName: authorName,
+                    communityID: communityID,
+                    communityName: community.name,
+                    preview: String(content.prefix(120)),
+                    on: req
+                )
+            }
+        } catch {
+            req.logger.warning("Mention notification pass failed: \(error)")
         }
     }
 

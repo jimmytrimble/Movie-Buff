@@ -159,6 +159,8 @@ struct CommunityChatView: View {
     @State private var socket: CommunityChatSocket
     @State private var draft = ""
     @State private var reportingMessage: CommunityMessageDTO?
+    /// True while the on-device content filter is checking an outgoing message.
+    @State private var isScreening = false
     @FocusState private var isInputFocused: Bool
 
     private let service = CommunityService()
@@ -269,6 +271,17 @@ struct CommunityChatView: View {
         message.isMine || message.authorID == myID
     }
 
+    private var myName: String? {
+        let name = auth.user?.displayName ?? auth.user?.name
+        return (name?.isEmpty == false) ? name : nil
+    }
+
+    /// Someone @-mentioned me in this message — give the bubble a gold edge.
+    private func mentionsMe(_ message: CommunityMessageDTO) -> Bool {
+        guard !isMine(message), let myName else { return false }
+        return message.content.lowercased().contains("@" + myName.lowercased())
+    }
+
     private func bubble(_ message: CommunityMessageDTO) -> some View {
         let mine = isMine(message)
         return HStack {
@@ -288,6 +301,12 @@ struct CommunityChatView: View {
                         mine ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(Theme.surface),
                         in: RoundedRectangle(cornerRadius: 16)
                     )
+                    .overlay {
+                        if mentionsMe(message) {
+                            RoundedRectangle(cornerRadius: 16)
+                                .stroke(Theme.gold.opacity(0.65), lineWidth: 1.2)
+                        }
+                    }
                 if let date = message.createdAt {
                     Text(date.formatted(.dateTime.hour().minute()))
                         .font(.system(size: 9))
@@ -297,6 +316,15 @@ struct CommunityChatView: View {
             if !mine { Spacer(minLength: 48) }
         }
         .contextMenu {
+            if !mine {
+                Button {
+                    let mention = "@\(message.authorName) "
+                    if !draft.hasPrefix(mention) { draft = mention + draft }
+                    isInputFocused = true
+                } label: {
+                    Label("Reply", systemImage: "arrowshape.turn.up.left")
+                }
+            }
             if mine || canModerate {
                 Button(role: .destructive) {
                     Task { await socket.remove(message) }
@@ -333,26 +361,44 @@ struct CommunityChatView: View {
 
             Button {
                 let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else { return }
-                socket.send(text)
-                draft = ""
-                Haptics.light()
+                guard !text.isEmpty, !isScreening else { return }
+                Task { await screenAndSend(text) }
             } label: {
-                Image(systemName: "paperplane.fill")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(draft.trimmingCharacters(in: .whitespaces).isEmpty
-                                     ? Theme.textTertiary : Theme.onAccent)
-                    .frame(width: 36, height: 36)
-                    .background(draft.trimmingCharacters(in: .whitespaces).isEmpty
-                                ? AnyShapeStyle(Theme.fill) : AnyShapeStyle(Theme.accentGradient),
-                                in: Circle())
+                Group {
+                    if isScreening {
+                        ProgressView().tint(Theme.onAccent).scaleEffect(0.7)
+                    } else {
+                        Image(systemName: "paperplane.fill")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(draft.trimmingCharacters(in: .whitespaces).isEmpty
+                                             ? Theme.textTertiary : Theme.onAccent)
+                    }
+                }
+                .frame(width: 36, height: 36)
+                .background(draft.trimmingCharacters(in: .whitespaces).isEmpty && !isScreening
+                            ? AnyShapeStyle(Theme.fill) : AnyShapeStyle(Theme.accentGradient),
+                            in: Circle())
             }
             .buttonStyle(.plain)
-            .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
+            .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || isScreening)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .background(Theme.background.opacity(0.95))
+    }
+
+    /// Runs the on-device content filter, then sends. The draft is kept when a
+    /// message is blocked so it can be softened rather than retyped.
+    private func screenAndSend(_ text: String) async {
+        isScreening = true
+        defer { isScreening = false }
+        if await ContentScreen.shouldBlock(text) {
+            Toasts.shared.show("Let's keep it friendly — that message can't be sent.", icon: "hand.raised")
+            return
+        }
+        socket.send(text)
+        draft = ""
+        Haptics.light()
     }
 
     private func reportMessage(_ message: CommunityMessageDTO, reason: String) async {

@@ -45,6 +45,47 @@ enum PushService {
         let imdbID: String?
     }
 
+    struct CommunityPayload: Codable {
+        let type: String        // "community_mention" | "community_live"
+        let communityID: String
+    }
+
+    /// Someone @-mentioned the recipient in a community chat they're not currently in.
+    static func sendCommunityMention(
+        recipientID: User.IDValue,
+        senderDisplayName: String,
+        communityID: UUID,
+        communityName: String,
+        preview: String,
+        on req: Request
+    ) async {
+        await sendGeneric(
+            to: recipientID,
+            title: "\(senderDisplayName) mentioned you",
+            subtitle: communityName,
+            body: preview,
+            payload: CommunityPayload(type: "community_mention", communityID: communityID.uuidString),
+            on: req
+        )
+    }
+
+    /// A proposed community the recipient voted for reached its threshold and went live.
+    static func sendCommunityLive(
+        recipientID: User.IDValue,
+        communityID: UUID,
+        communityName: String,
+        on req: Request
+    ) async {
+        await sendGeneric(
+            to: recipientID,
+            title: "🎉 \(communityName) is live",
+            subtitle: nil,
+            body: "The community you voted for hit its goal — you're in. Come say hi.",
+            payload: CommunityPayload(type: "community_live", communityID: communityID.uuidString),
+            on: req
+        )
+    }
+
     /// Application-scoped send for background jobs (no Request available).
     static func sendPremiereStarting(
         recipientID: User.IDValue,

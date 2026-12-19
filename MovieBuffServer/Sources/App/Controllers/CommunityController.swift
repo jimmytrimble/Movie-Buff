@@ -33,6 +33,10 @@ struct CommunityController: RouteCollection {
 
         protected.get(use: list)
         protected.get("suggested", use: suggested)
+        protected.get("proposed", use: proposed)
+        protected.post(use: propose)
+        protected.post(":communityID", "vote", use: voteProposal)
+        protected.delete(":communityID", use: withdrawProposal)
         protected.get(":communityID", use: get)
         protected.post(":communityID", "join", use: join)
         protected.post(":communityID", "leave", use: leave)
@@ -195,6 +199,250 @@ struct CommunityController: RouteCollection {
         membership.acceptedGuidelinesAt = Date()
         try await membership.save(on: req.db)
         return try CommunityDTO(community, membership: membership)
+    }
+
+    // MARK: - Proposals (Phase 1b: user-created communities)
+
+    /// Votes needed for a proposed community to go live.
+    static let proposalVoteThreshold = 5
+    /// Active proposals one account may have open at once.
+    static let freeProposalLimit = 1
+    static let premiumProposalLimit = 3
+
+    private static let proposalPalette = [
+        "C0392B", "8E44AD", "2980B9", "16A085", "D35400", "2C3E50", "27AE60", "B8860B",
+    ]
+
+    /// Create a proposed community. It goes live once enough people vote for it.
+    @Sendable
+    func propose(req: Request) async throws -> CommunityProposalDTO {
+        let user = try req.auth.require(User.self)
+        let userID = try user.requireID()
+        let body = try req.content.decode(CreateCommunityProposalRequest.self)
+
+        let name = body.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let description = body.description.trimmingCharacters(in: .whitespacesAndNewlines)
+        let category = (body.category ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (3...40).contains(name.count) else {
+            throw Abort(.badRequest, reason: "Give it a name between 3 and 40 characters.")
+        }
+        guard (10...300).contains(description.count) else {
+            throw Abort(.badRequest, reason: "Describe it in 10–300 characters so people know what they're voting for.")
+        }
+        if ChatContentFilter.firstViolation(in: name + " " + description) != nil {
+            throw Abort(.badRequest, reason: "That name or description isn't allowed here.")
+        }
+
+        // One open proposal free / three for premium.
+        let openProposals = try await Community.query(on: req.db)
+            .filter(\.$status == CommunityStatus.proposed.rawValue)
+            .filter(\.$createdBy.$id == userID)
+            .count()
+        let limit = user.isPremium ? Self.premiumProposalLimit : Self.freeProposalLimit
+        guard openProposals < limit else {
+            throw Abort(.forbidden, reason: user.isPremium
+                ? "You can have up to \(limit) open proposals at once."
+                : "Free accounts can have 1 open proposal at a time. Go Premium for up to \(Self.premiumProposalLimit).")
+        }
+
+        // No duplicate names against anything live or still proposed.
+        let clash = try await Community.query(on: req.db)
+            .filter(\.$status != CommunityStatus.archived.rawValue)
+            .all()
+            .contains { $0.name.lowercased() == name.lowercased() }
+        guard !clash else {
+            throw Abort(.conflict, reason: "A community with that name already exists.")
+        }
+
+        let community = Community(
+            name: name,
+            slug: try await uniqueSlug(for: name, on: req.db),
+            description: description,
+            category: category.isEmpty ? "Community" : String(category.prefix(30)),
+            coverColorHex: Self.proposalPalette[abs(name.hashValue) % Self.proposalPalette.count],
+            isOfficial: false,
+            createdByID: userID,
+            status: .proposed,
+            guidelines: "Be kind, keep spoilers tagged, and stay on topic. Moderators may remove content that breaks the vibe.",
+            requiredToGoLive: Self.proposalVoteThreshold
+        )
+        try await community.save(on: req.db)
+        let communityID = try community.requireID()
+
+        // The proposer's vote comes free.
+        try await CommunityProposalVote(communityID: communityID, userID: userID).save(on: req.db)
+
+        // Let the moderation inbox know a user-created community is gathering votes.
+        await EmailService.sendCommunityReport(
+            communityName: name,
+            reporterLabel: user.displayName,
+            target: "new community proposal",
+            reason: "Category: \(community.category)\n\n\(description)",
+            on: req
+        )
+
+        return CommunityProposalDTO(
+            id: communityID, name: name, description: description,
+            category: community.category, coverColorHex: community.coverColorHex,
+            creatorName: user.displayName, votes: 1, required: community.requiredToGoLive,
+            iVoted: true, isMine: true, createdAt: community.createdAt
+        )
+    }
+
+    /// Open proposals, most-voted first.
+    @Sendable
+    func proposed(req: Request) async throws -> [CommunityProposalDTO] {
+        let user = try req.auth.require(User.self)
+        let userID = try user.requireID()
+
+        let proposals = try await Community.query(on: req.db)
+            .filter(\.$status == CommunityStatus.proposed.rawValue)
+            .with(\.$createdBy)
+            .sort(\.$createdAt, .descending)
+            .limit(50)
+            .all()
+        guard !proposals.isEmpty else { return [] }
+
+        let ids = proposals.compactMap { $0.id }
+        let votes = try await CommunityProposalVote.query(on: req.db)
+            .filter(\.$community.$id ~~ ids)
+            .all()
+        var counts: [UUID: Int] = [:]
+        var mine: Set<UUID> = []
+        for vote in votes {
+            counts[vote.$community.id, default: 0] += 1
+            if vote.$user.id == userID { mine.insert(vote.$community.id) }
+        }
+
+        return try proposals.map { proposal in
+            let id = try proposal.requireID()
+            return CommunityProposalDTO(
+                id: id,
+                name: proposal.name,
+                description: proposal.description,
+                category: proposal.category,
+                coverColorHex: proposal.coverColorHex,
+                creatorName: proposal.createdBy?.displayName ?? "A movie buff",
+                votes: counts[id] ?? 0,
+                required: max(1, proposal.requiredToGoLive),
+                iVoted: mine.contains(id),
+                isMine: proposal.$createdBy.id == userID,
+                createdAt: proposal.createdAt
+            )
+        }
+        .sorted { $0.votes > $1.votes }
+    }
+
+    /// Toggle your vote on a proposal. Hitting the threshold flips it live: the
+    /// proposer becomes owner and every voter is auto-joined (they asked for it).
+    @Sendable
+    func voteProposal(req: Request) async throws -> CommunityProposalDTO {
+        let (community, _, user) = try await load(req)
+        let userID = try user.requireID()
+        let communityID = try community.requireID()
+        guard community.status == CommunityStatus.proposed.rawValue else {
+            throw Abort(.badRequest, reason: "This community is already live")
+        }
+
+        if let existing = try await CommunityProposalVote.query(on: req.db)
+            .filter(\.$community.$id == communityID)
+            .filter(\.$user.$id == userID)
+            .first() {
+            guard community.$createdBy.id != userID else {
+                throw Abort(.badRequest, reason: "You proposed this one — your vote stays.")
+            }
+            try await existing.delete(on: req.db)
+        } else {
+            try await CommunityProposalVote(communityID: communityID, userID: userID).save(on: req.db)
+        }
+
+        let votes = try await CommunityProposalVote.query(on: req.db)
+            .filter(\.$community.$id == communityID)
+            .all()
+
+        if votes.count >= max(1, community.requiredToGoLive) {
+            try await goLive(community, votes: votes, on: req)
+        }
+
+        try await community.$createdBy.load(on: req.db)
+        return CommunityProposalDTO(
+            id: communityID,
+            name: community.name,
+            description: community.description,
+            category: community.category,
+            coverColorHex: community.coverColorHex,
+            creatorName: community.createdBy?.displayName ?? "A movie buff",
+            votes: votes.count,
+            required: max(1, community.requiredToGoLive),
+            iVoted: votes.contains { $0.$user.id == userID },
+            isMine: community.$createdBy.id == userID,
+            createdAt: community.createdAt
+        )
+    }
+
+    /// The proposer can withdraw a proposal that hasn't gone live yet.
+    @Sendable
+    func withdrawProposal(req: Request) async throws -> HTTPStatus {
+        let (community, _, user) = try await load(req)
+        guard community.status == CommunityStatus.proposed.rawValue else {
+            throw Abort(.badRequest, reason: "Live communities can't be withdrawn")
+        }
+        guard community.$createdBy.id == (try user.requireID()) else {
+            throw Abort(.forbidden, reason: "Only the proposer can withdraw this")
+        }
+        try await community.delete(on: req.db)
+        return .noContent
+    }
+
+    private func goLive(_ community: Community, votes: [CommunityProposalVote], on req: Request) async throws {
+        let communityID = try community.requireID()
+        community.status = CommunityStatus.live.rawValue
+        try await community.save(on: req.db)
+
+        // Everyone who voted gets a seat; the proposer owns the room.
+        var joined = 0
+        for vote in votes {
+            let voterID = vote.$user.id
+            let existing = try await CommunityMembership.query(on: req.db)
+                .filter(\.$community.$id == communityID)
+                .filter(\.$user.$id == voterID)
+                .first()
+            guard existing == nil else { continue }
+            let membership = CommunityMembership(
+                communityID: communityID,
+                userID: voterID,
+                role: voterID == community.$createdBy.id ? .owner : .member
+            )
+            try await membership.save(on: req.db)
+            joined += 1
+        }
+        community.memberCount += joined
+        try await community.save(on: req.db)
+
+        for vote in votes {
+            await PushService.sendCommunityLive(
+                recipientID: vote.$user.id,
+                communityID: communityID,
+                communityName: community.name,
+                on: req
+            )
+        }
+    }
+
+    private func uniqueSlug(for name: String, on db: any Database) async throws -> String {
+        let base = name.lowercased()
+            .map { $0.isLetter || $0.isNumber ? String($0) : "-" }
+            .joined()
+            .split(separator: "-")
+            .joined(separator: "-")
+        let root = base.isEmpty ? "community" : String(base.prefix(40))
+        var candidate = root
+        var attempt = 2
+        while try await Community.query(on: db).filter(\.$slug == candidate).count() > 0 {
+            candidate = "\(root)-\(attempt)"
+            attempt += 1
+        }
+        return candidate
     }
 
     // MARK: - Moderation / safety

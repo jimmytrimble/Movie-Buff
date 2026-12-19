@@ -982,4 +982,57 @@ final class CommunityService {
             authorized: true
         )
     }
+
+    // MARK: Community watch parties
+
+    func listParties(_ communityID: UUID) async throws -> [WatchPartyDTO] {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/watch-parties",
+            authorized: true
+        )
+    }
+
+    func createParty(_ communityID: UUID, genre: String?) async throws -> WatchPartyDTO {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/watch-parties",
+            method: "POST",
+            body: CreateCommunityPartyRequest(genre: genre),
+            authorized: true
+        )
+    }
+
+    func joinParty(_ communityID: UUID, partyID: UUID) async throws -> WatchPartyDTO {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/watch-parties/\(partyID.uuidString)/join",
+            method: "POST",
+            authorized: true
+        )
+    }
+
+    // MARK: Proposals (Phase 1b)
+
+    func proposals() async throws -> [CommunityProposalDTO] {
+        try await client.request(path: "/communities/proposed", authorized: true)
+    }
+
+    func propose(name: String, description: String, category: String?) async throws -> CommunityProposalDTO {
+        try await client.request(
+            path: "/communities",
+            method: "POST",
+            body: CreateCommunityProposalRequest(name: name, description: description, category: category),
+            authorized: true
+        )
+    }
+
+    func voteProposal(_ id: UUID) async throws -> CommunityProposalDTO {
+        try await client.request(
+            path: "/communities/\(id.uuidString)/vote", method: "POST", authorized: true
+        )
+    }
+
+    func withdrawProposal(_ id: UUID) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/communities/\(id.uuidString)", method: "DELETE", authorized: true
+        )
+    }
 }

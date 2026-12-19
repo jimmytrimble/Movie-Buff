@@ -32,6 +32,8 @@ final class WatchParty: Model, @unchecked Sendable {
     @Field(key: "deck_json") var deckJSON: String
     /// True when the deck was restricted to services every participant has ("Tonight" mode).
     @OptionalField(key: "only_shared") var onlyShared: Bool?
+    /// Set when this is a community party — open for any active community member to join.
+    @OptionalParent(key: "community_id") var community: Community?
     @Field(key: "status") var status: String
     @OptionalField(key: "matched_imdb_id") var matchedImdbID: String?
     @Children(for: \.$party) var participants: [WatchPartyParticipant]
@@ -45,13 +47,15 @@ final class WatchParty: Model, @unchecked Sendable {
         source: WatchPartySource,
         genre: String?,
         deckJSON: String,
-        onlyShared: Bool = false
+        onlyShared: Bool = false,
+        communityID: Community.IDValue? = nil
     ) {
         self.$host.id = hostID
         self.source = source.rawValue
         self.genre = genre
         self.deckJSON = deckJSON
         self.onlyShared = onlyShared
+        self.$community.id = communityID
         self.status = WatchPartyStatus.lobby.rawValue
     }
 }

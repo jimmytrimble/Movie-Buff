@@ -49,6 +49,15 @@ struct WatchPartyDTO: Content {
     /// Which imdbIDs the *current* user has already voted on (so client can resume).
     let myVotedImdbIDs: [String]
     let createdAt: Date?
+    /// Set when this is a community party (open join for community members).
+    let communityID: UUID?
+    let communityName: String?
+}
+
+/// Starting an open-join party inside a community.
+struct CreateCommunityPartyRequest: Content {
+    /// Optional genre; nil deals a general browse deck.
+    let genre: String?
 }
 
 struct WatchPartyVoteRequest: Content {

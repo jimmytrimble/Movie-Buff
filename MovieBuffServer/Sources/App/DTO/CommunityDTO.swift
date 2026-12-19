@@ -43,6 +43,29 @@ struct CommunityDTO: Content {
     }
 }
 
+// MARK: - Proposals (Phase 1b)
+
+/// A user-proposed community gathering votes to go live.
+struct CommunityProposalDTO: Content {
+    let id: UUID
+    let name: String
+    let description: String
+    let category: String
+    let coverColorHex: String
+    let creatorName: String
+    let votes: Int
+    let required: Int
+    let iVoted: Bool
+    let isMine: Bool
+    let createdAt: Date?
+}
+
+struct CreateCommunityProposalRequest: Content {
+    let name: String
+    let description: String
+    let category: String?
+}
+
 struct CommunityReportRequest: Content {
     let reason: String
     /// "community" (default) | "user" | "message" | "post"
