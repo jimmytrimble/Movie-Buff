@@ -81,6 +81,19 @@ struct ContentView: View {
             .preferredColorScheme(themeScheme)
             .environment(auth)
         }
+        .sheet(item: pendingCommunityBinding) { item in
+            NavigationStack {
+                CommunityDeepLinkView(communityID: item.value)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Close") { push.clearPending() }
+                                .foregroundStyle(Theme.accent)
+                        }
+                    }
+            }
+            .preferredColorScheme(themeScheme)
+            .environment(auth)
+        }
         #endif
     }
 
@@ -88,6 +101,13 @@ struct ContentView: View {
     private var pendingSheetBinding: Binding<PendingDeepLink?> {
         Binding(
             get: { push.pendingImdbID.map(PendingDeepLink.init) },
+            set: { if $0 == nil { push.clearPending() } }
+        )
+    }
+
+    private var pendingCommunityBinding: Binding<PendingCommunityLink?> {
+        Binding(
+            get: { push.pendingCommunityID.map(PendingCommunityLink.init) },
             set: { if $0 == nil { push.clearPending() } }
         )
     }
@@ -114,6 +134,44 @@ struct ContentView: View {
 private struct PendingDeepLink: Identifiable {
     let value: String
     var id: String { value }
+}
+
+private struct PendingCommunityLink: Identifiable {
+    let value: UUID
+    var id: UUID { value }
+}
+
+/// Fetches a community by id (from a premiere-night push) and lands in its detail view.
+struct CommunityDeepLinkView: View {
+    let communityID: UUID
+    @State private var community: CommunityDTO?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let community {
+                CommunityDetailView(community: community)
+            } else if failed {
+                VStack(spacing: 10) {
+                    Image(systemName: "theatermasks").font(.system(size: 44)).foregroundStyle(Theme.textTertiary)
+                    Text("Couldn't open this community right now.")
+                        .font(.footnote).foregroundStyle(Theme.textSecondary)
+                }
+            } else {
+                ZStack {
+                    Theme.backgroundGradient.ignoresSafeArea()
+                    ProgressView().tint(Theme.accent)
+                }
+            }
+        }
+        .task {
+            do {
+                community = try await CommunityService().get(communityID)
+            } catch {
+                failed = true
+            }
+        }
+    }
 }
 #endif
 

@@ -39,6 +39,58 @@ enum PushService {
         let senderID: String
     }
 
+    struct PremierePayload: Codable {
+        let type: String        // "premiere_starting"
+        let communityID: String
+        let imdbID: String?
+    }
+
+    /// Application-scoped send for background jobs (no Request available).
+    static func sendPremiereStarting(
+        recipientID: User.IDValue,
+        communityID: UUID,
+        communityName: String,
+        movieTitle: String,
+        imdbID: String?,
+        on app: Application
+    ) async {
+        guard app.apnsConfigured,
+              let bundleID = Environment.get("APNS_BUNDLE_ID"), !bundleID.isEmpty else { return }
+        let tokens: [DeviceToken]
+        do {
+            tokens = try await DeviceToken.query(on: app.db)
+                .filter(\.$user.$id == recipientID)
+                .filter(\.$platform == DevicePlatform.ios.rawValue)
+                .all()
+        } catch { return }
+        let payload = PremierePayload(
+            type: "premiere_starting",
+            communityID: communityID.uuidString,
+            imdbID: imdbID
+        )
+        for token in tokens {
+            let alert = APNSAlertNotification(
+                alert: APNSAlertNotificationContent(
+                    title: .raw("🍿 Premiere night is starting"),
+                    subtitle: .raw(movieTitle),
+                    body: .raw("The \(communityName) community is pressing play — hop in.")
+                ),
+                expiration: .immediately,
+                priority: .immediately,
+                topic: bundleID,
+                payload: payload,
+                sound: .default
+            )
+            do {
+                try await app.apns.client.sendAlertNotification(alert, deviceToken: token.token)
+            } catch let error as APNSError where error.reason == .badDeviceToken || error.reason == .unregistered {
+                try? await token.delete(on: app.db)
+            } catch {
+                app.logger.warning("Premiere push failed: \(error)")
+            }
+        }
+    }
+
     static func sendMessageNotification(
         recipientID: User.IDValue,
         senderID: User.IDValue,

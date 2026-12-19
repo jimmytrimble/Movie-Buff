@@ -46,6 +46,8 @@ public func configure(_ app: Application) async throws {
     app.migrations.add(CreateWatchProgress())
     app.migrations.add(AddCommentEpisodeTag())
     app.migrations.add(CreateCommunityEvent())
+    app.migrations.add(AddCommunityEventNotified())
+    app.migrations.add(CreateCommunityMessage())
     app.migrations.add(SeedOfficialCommunities())
 
     // Always run pending migrations at boot. Fluent tracks which ones have already run,
@@ -62,6 +64,7 @@ public func configure(_ app: Application) async throws {
 
     try configureAPNS(app)
     try routes(app)
+    PremiereNightScheduler.start(app)
 }
 
 private func configureDatabase(_ app: Application) throws {

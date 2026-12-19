@@ -421,19 +421,31 @@ struct EmptyStateView: View {
     var actionTitle: String? = nil
     var action: (() -> Void)? = nil
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+
     var body: some View {
         VStack(spacing: 14) {
             Image(systemName: icon)
-                .font(.system(size: 54))
-                .foregroundStyle(Theme.textTertiary)
+                .font(.system(size: 38))
+                .foregroundStyle(Theme.gold)
+                .frame(width: 92, height: 92)
+                .background(Theme.gold.opacity(0.10), in: Circle())
+                .overlay(Circle().stroke(Theme.gold.opacity(0.25), lineWidth: 1))
+                .scaleEffect(shown ? 1 : 0.6)
+                .opacity(shown ? 1 : 0)
             Text(title)
                 .font(.sectionTitle)
                 .foregroundStyle(Theme.textPrimary)
+                .opacity(shown ? 1 : 0)
+                .offset(y: shown ? 0 : 10)
             Text(message)
                 .font(.footnote)
                 .foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 40)
+                .opacity(shown ? 1 : 0)
+                .offset(y: shown ? 0 : 14)
             if let actionTitle, let action {
                 Button(action: action) {
                     Text(actionTitle)
@@ -441,12 +453,20 @@ struct EmptyStateView: View {
                         .foregroundStyle(Theme.onAccent)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 10)
-                        .background(Theme.accent, in: Capsule())
+                        .background(Theme.accentGradient, in: Capsule())
                 }
                 .buttonStyle(.plain)
+                .opacity(shown ? 1 : 0)
             }
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 60)
+        .onAppear {
+            if reduceMotion {
+                shown = true
+            } else {
+                withAnimation(.spring(response: 0.55, dampingFraction: 0.75)) { shown = true }
+            }
+        }
     }
 }

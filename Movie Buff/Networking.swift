@@ -54,6 +54,19 @@ actor APIClient {
         self.authToken = token
     }
 
+    /// Current bearer token — for WebSocket upgrades, which build their own URLRequest.
+    func currentAuthToken() -> String? { authToken }
+
+    /// ws(s):// URL for a WebSocket path on the API host.
+    nonisolated static func webSocketURL(path: String) -> URL? {
+        guard var components = URLComponents(
+            url: Config.apiBaseURL.appendingPathComponent(path),
+            resolvingAgainstBaseURL: false
+        ) else { return nil }
+        components.scheme = components.scheme == "http" ? "ws" : "wss"
+        return components.url
+    }
+
     /// Fire-and-forget ping to wake the server's dyno (Render free tier cold-starts
     /// in ~30–60s). Called at launch so the backend is warming up while the user
     /// reads the first screen, rather than the first real request eating the stall.
@@ -910,6 +923,26 @@ final class CommunityService {
         let _: EmptyResponse = try await client.request(
             path: "/communities/\(communityID.uuidString)/rooms/\(roomID.uuidString)/participants/\(userID.uuidString)/\(action.rawValue)",
             method: "POST",
+            authorized: true
+        )
+    }
+
+    // MARK: Community chat
+
+    func messages(_ communityID: UUID, before: UUID? = nil) async throws -> [CommunityMessageDTO] {
+        var query: [URLQueryItem] = []
+        if let before { query.append(URLQueryItem(name: "before", value: before.uuidString)) }
+        return try await client.request(
+            path: "/communities/\(communityID.uuidString)/messages",
+            query: query,
+            authorized: true
+        )
+    }
+
+    func deleteMessage(_ communityID: UUID, messageID: UUID) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/communities/\(communityID.uuidString)/messages/\(messageID.uuidString)",
+            method: "DELETE",
             authorized: true
         )
     }

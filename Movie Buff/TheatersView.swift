@@ -111,15 +111,12 @@ struct TheatersView: View {
     }
 
     private var hero: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("NEVER WATCH ALONE")
-                .font(.caption2.weight(.heavy)).tracking(2).foregroundStyle(Theme.gold)
-            Text("Find your people")
-                .font(.system(.title2, design: .default).weight(.black)).foregroundStyle(Theme.textPrimary)
-            Text("Join communities around the movies and shows you love.")
-                .font(.footnote).foregroundStyle(Theme.textSecondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        TheatersMarquee(
+            backdropURLs: (suggested + all)
+                .compactMap { $0.coverImageURL.flatMap(URL.init(string:)) }
+                .prefix(4)
+                .map { $0 }
+        )
     }
 
     private var searchBar: some View {
@@ -277,6 +274,7 @@ struct CommunityDetailView: View {
                 banner
                 joinButton
                 if current.isMember {
+                    chatSection
                     eventsSection
                     roomsSection
                 }
@@ -286,7 +284,9 @@ struct CommunityDetailView: View {
                 section(title: "Community guidelines") {
                     Text(current.guidelines).font(.caption).foregroundStyle(Theme.textSecondary)
                 }
-                comingSoon
+                if !current.isMember {
+                    comingSoon
+                }
             }
             .padding()
         }
@@ -516,15 +516,50 @@ struct CommunityDetailView: View {
 
     private var comingSoon: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("Live chat & discussion coming soon", systemImage: "bubble.left.and.bubble.right.fill")
+            Label("Live chat for members", systemImage: "bubble.left.and.bubble.right.fill")
                 .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
-            Text("You'll be able to chat and post with members here. Anyone who breaks the guidelines can be reported, blocked, and removed.")
+            Text("Join to chat live with members. Anyone who breaks the guidelines can be reported, blocked, and removed.")
                 .font(.caption).foregroundStyle(Theme.textSecondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
+    }
+
+    /// Prominent doorway into the live chat — the community's main hangout.
+    private var chatSection: some View {
+        NavigationLink {
+            CommunityChatView(community: current)
+        } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle().fill(Theme.accentGradient).frame(width: 44, height: 44)
+                    Image(systemName: "bubble.left.and.bubble.right.fill")
+                        .font(.headline).foregroundStyle(Theme.onAccent)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Community chat")
+                        .font(.subheadline.weight(.bold)).foregroundStyle(Theme.textPrimary)
+                    Text("Talk movies live with \(current.memberCount) member\(current.memberCount == 1 ? "" : "s")")
+                        .font(.caption).foregroundStyle(Theme.textSecondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold)).foregroundStyle(Theme.textSecondary)
+            }
+            .padding(14)
+            .background(
+                LinearGradient(colors: [Theme.gold.opacity(0.14), Theme.surface],
+                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Theme.gold.opacity(0.35), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -683,7 +718,7 @@ private struct CommunityGuidelinesSheet: View {
 }
 
 /// Reason picker for reporting a community.
-private struct CommunityReportSheet: View {
+struct CommunityReportSheet: View {
     let communityName: String
     let onSubmit: (String) async -> Void
 
@@ -1391,5 +1426,80 @@ struct PlanPremiereSheet: View {
         defer { isCreating = false }
         await onCreate(selected.title, selected.imdbID, selected.poster, startsAt)
         dismiss()
+    }
+}
+
+// MARK: - Theaters marquee hero
+
+/// The Theaters tab's cinematic header: drifting community backdrops behind the
+/// headline (a gold sparkle stage until covers load). Mirrors the Party marquee.
+struct TheatersMarquee: View {
+    let backdropURLs: [URL]
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var drift = false
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            backdrop
+                .frame(height: 140)
+                .clipShape(RoundedRectangle(cornerRadius: 18))
+            LinearGradient(colors: [.clear, .black.opacity(0.74)],
+                           startPoint: .top, endPoint: .bottom)
+                .clipShape(RoundedRectangle(cornerRadius: 18))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("NEVER WATCH ALONE")
+                    .font(.caption2.weight(.heavy)).tracking(2)
+                    .foregroundStyle(Theme.gold)
+                Text("Find your people")
+                    .font(.system(.title2, design: .rounded).weight(.black))
+                    .foregroundStyle(.white)
+                Text("Communities, live chat, audio rooms & premiere nights.")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            .padding(14)
+        }
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 5).repeatForever(autoreverses: true)) { drift = true }
+        }
+    }
+
+    @ViewBuilder
+    private var backdrop: some View {
+        if backdropURLs.isEmpty {
+            ZStack {
+                LinearGradient(colors: [Color(red: 0.13, green: 0.09, blue: 0.02),
+                                        Color(red: 0.05, green: 0.03, blue: 0.01)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                ForEach(0..<5, id: \.self) { i in
+                    Image(systemName: i.isMultiple(of: 2) ? "theatermasks.fill" : "sparkles")
+                        .font(.system(size: [32, 20, 26, 18, 24][i]))
+                        .foregroundStyle(Theme.gold.opacity(0.22))
+                        .offset(x: [-125, -45, 25, 90, 140][i],
+                                y: [-26, 32, -40, 18, -8][i] + (drift ? [5, -7, 6, -5, 7][i] : 0))
+                }
+            }
+        } else {
+            GeometryReader { geo in
+                HStack(spacing: 8) {
+                    ForEach(Array(backdropURLs.enumerated()), id: \.offset) { i, url in
+                        AsyncImage(url: url) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            Rectangle().fill(Theme.fill)
+                        }
+                        .frame(width: geo.size.width / CGFloat(max(1, backdropURLs.count)) + 24,
+                               height: geo.size.height + 24)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .rotationEffect(.degrees(i.isMultiple(of: 2) ? -2.5 : 2.5))
+                        .offset(y: (i.isMultiple(of: 2) ? 6 : -4) + (drift ? (i.isMultiple(of: 2) ? -3 : 3) : 0))
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+                .background(Color.black)
+            }
+        }
     }
 }

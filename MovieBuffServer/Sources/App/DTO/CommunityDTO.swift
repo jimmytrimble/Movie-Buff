@@ -124,3 +124,34 @@ struct CreateCommunityEventRequest: Content {
     let posterURL: String?
     let startsAt: Date
 }
+
+// MARK: - Community chat
+
+struct CommunityMessageDTO: Content {
+    let id: UUID
+    let authorID: UUID
+    let authorName: String
+    let content: String
+    let createdAt: Date?
+    /// Convenience for history responses; live frames send false and the client
+    /// compares `authorID` against its own user instead.
+    let isMine: Bool
+
+    init(id: UUID, authorID: UUID, authorName: String, content: String, createdAt: Date?, isMine: Bool) {
+        self.id = id
+        self.authorID = authorID
+        self.authorName = authorName
+        self.content = content
+        self.createdAt = createdAt
+        self.isMine = isMine
+    }
+
+    init(_ message: CommunityMessage, callerID: UUID) throws {
+        self.id = try message.requireID()
+        self.authorID = message.$user.id
+        self.authorName = message.user.displayName
+        self.content = message.content
+        self.createdAt = message.createdAt
+        self.isMine = message.$user.id == callerID
+    }
+}

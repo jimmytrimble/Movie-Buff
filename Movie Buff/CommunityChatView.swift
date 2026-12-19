@@ -1,0 +1,371 @@
+import SwiftUI
+
+// MARK: - Socket
+
+/// Owns the WebSocket for one community's chat: connect, receive loop, reconnect
+/// with backoff, and sending. All state hops back to the main actor for SwiftUI.
+@MainActor
+@Observable
+final class CommunityChatSocket {
+    enum Status { case connecting, connected, disconnected }
+
+    private(set) var status: Status = .connecting
+    private(set) var messages: [CommunityMessageDTO] = []
+    var hasLoadedHistory = false
+
+    private let communityID: UUID
+    private var task: URLSessionWebSocketTask?
+    private var isClosing = false
+    private var reconnectAttempts = 0
+    private let service = CommunityService()
+
+    init(communityID: UUID) {
+        self.communityID = communityID
+    }
+
+    // MARK: Lifecycle
+
+    func start() async {
+        // History first so the room isn't empty while the socket dials.
+        if !hasLoadedHistory {
+            messages = (try? await service.messages(communityID)) ?? []
+            hasLoadedHistory = true
+        }
+        await connect()
+    }
+
+    func stop() {
+        isClosing = true
+        task?.cancel(with: .normalClosure, reason: nil)
+        task = nil
+    }
+
+    private func connect() async {
+        guard !isClosing else { return }
+        status = .connecting
+        guard let url = APIClient.webSocketURL(path: "/communities/\(communityID.uuidString)/chat"),
+              let token = await APIClient.shared.currentAuthToken() else {
+            status = .disconnected
+            return
+        }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        let task = URLSession.shared.webSocketTask(with: request)
+        self.task = task
+        task.resume()
+        status = .connected
+        reconnectAttempts = 0
+        await receiveLoop(task)
+    }
+
+    private func receiveLoop(_ task: URLSessionWebSocketTask) async {
+        while !isClosing {
+            do {
+                let frame = try await task.receive()
+                if case .string(let text) = frame {
+                    handle(text)
+                }
+            } catch {
+                break
+            }
+        }
+        guard !isClosing else { return }
+        status = .disconnected
+        await scheduleReconnect()
+    }
+
+    private func scheduleReconnect() async {
+        reconnectAttempts += 1
+        let delay = min(10, pow(2, Double(reconnectAttempts)))   // 2s, 4s, 8s, 10s…
+        try? await Task.sleep(for: .seconds(delay))
+        guard !isClosing else { return }
+        await connect()
+    }
+
+    // MARK: Frames
+
+    private struct ServerFrame: Decodable {
+        let type: String
+        let message: CommunityMessageDTO?
+        let messageID: UUID?
+        let reason: String?
+    }
+
+    private func handle(_ text: String) {
+        guard let data = text.data(using: .utf8),
+              let frame = try? JSONDecoder().decode(ServerFrame.self, from: data) else { return }
+        switch frame.type {
+        case "message":
+            if let message = frame.message, !messages.contains(where: { $0.id == message.id }) {
+                messages.append(message)
+            }
+        case "deleted":
+            if let id = frame.messageID {
+                messages.removeAll { $0.id == id }
+            }
+        case "error":
+            if let reason = frame.reason {
+                Toasts.shared.show(reason, icon: "exclamationmark.bubble")
+            }
+        default:
+            break
+        }
+    }
+
+    // MARK: Actions
+
+    private struct SendFrame: Encodable {
+        let type = "send"
+        let content: String
+    }
+
+    func send(_ content: String) {
+        guard let task,
+              let data = try? JSONEncoder().encode(SendFrame(content: content)),
+              let text = String(data: data, encoding: .utf8) else { return }
+        task.send(.string(text)) { error in
+            if error != nil {
+                Task { @MainActor in
+                    Toasts.shared.show("Couldn't send — reconnecting…", icon: "wifi.slash")
+                }
+            }
+        }
+    }
+
+    func loadOlder() async {
+        guard let oldest = messages.first else { return }
+        let older = (try? await service.messages(communityID, before: oldest.id)) ?? []
+        guard !older.isEmpty else { return }
+        messages.insert(contentsOf: older.filter { m in !messages.contains(where: { $0.id == m.id }) }, at: 0)
+    }
+
+    func remove(_ message: CommunityMessageDTO) async {
+        do {
+            try await service.deleteMessage(communityID, messageID: message.id)
+            messages.removeAll { $0.id == message.id }
+        } catch {
+            Toasts.shared.showError(error)
+        }
+    }
+}
+
+// MARK: - Chat screen
+
+struct CommunityChatView: View {
+    let community: CommunityDTO
+
+    @Environment(AuthStore.self) private var auth
+    @State private var socket: CommunityChatSocket
+    @State private var draft = ""
+    @State private var reportingMessage: CommunityMessageDTO?
+    @FocusState private var isInputFocused: Bool
+
+    private let service = CommunityService()
+
+    init(community: CommunityDTO) {
+        self.community = community
+        _socket = State(initialValue: CommunityChatSocket(communityID: community.id))
+    }
+
+    private var myID: UUID? { auth.user?.id }
+    private var canModerate: Bool {
+        community.myRole == "owner" || community.myRole == "moderator"
+    }
+
+    var body: some View {
+        ZStack {
+            Theme.backgroundGradient.ignoresSafeArea()
+            VStack(spacing: 0) {
+                messageList
+                inputBar
+            }
+        }
+        .navigationTitle(community.name)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbarBackground(Theme.background, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 1) {
+                    Text(community.name).font(.headline).foregroundStyle(Theme.textPrimary)
+                    statusLine
+                }
+            }
+        }
+        .task { await socket.start() }
+        .onDisappear { socket.stop() }
+        .sheet(item: $reportingMessage) { message in
+            CommunityReportSheet(communityName: community.name) { reason in
+                await reportMessage(message, reason: reason)
+            }
+        }
+    }
+
+    private var statusLine: some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(socket.status == .connected ? Color.green : Theme.textTertiary)
+                .frame(width: 6, height: 6)
+            Text(socket.status == .connected ? "Live"
+                 : socket.status == .connecting ? "Connecting…" : "Reconnecting…")
+                .font(.caption2)
+                .foregroundStyle(Theme.textSecondary)
+        }
+    }
+
+    // MARK: Messages
+
+    private var messageList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 10) {
+                    if socket.hasLoadedHistory && socket.messages.isEmpty {
+                        emptyState.padding(.top, 60)
+                    }
+                    ForEach(socket.messages) { message in
+                        bubble(message)
+                            .id(message.id)
+                            .task {
+                                if message.id == socket.messages.first?.id {
+                                    await socket.loadOlder()
+                                }
+                            }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            }
+            .onChange(of: socket.messages.last?.id) { _, newID in
+                if let newID {
+                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(newID, anchor: .bottom) }
+                }
+            }
+            .onAppear {
+                if let last = socket.messages.last?.id { proxy.scrollTo(last, anchor: .bottom) }
+            }
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "bubble.left.and.bubble.right")
+                .font(.system(size: 44))
+                .foregroundStyle(Theme.gold.opacity(0.6))
+            Text("It's quiet in here")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(Theme.textPrimary)
+            Text("Say something about last night's watch — the whole community can join in.")
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 40)
+        }
+    }
+
+    private func isMine(_ message: CommunityMessageDTO) -> Bool {
+        message.isMine || message.authorID == myID
+    }
+
+    private func bubble(_ message: CommunityMessageDTO) -> some View {
+        let mine = isMine(message)
+        return HStack {
+            if mine { Spacer(minLength: 48) }
+            VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
+                if !mine {
+                    Text(message.authorName)
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(Theme.gold)
+                }
+                Text(message.content)
+                    .font(.subheadline)
+                    .foregroundStyle(mine ? Theme.onAccent : Theme.textPrimary)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 9)
+                    .background(
+                        mine ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(Theme.surface),
+                        in: RoundedRectangle(cornerRadius: 16)
+                    )
+                if let date = message.createdAt {
+                    Text(date.formatted(.dateTime.hour().minute()))
+                        .font(.system(size: 9))
+                        .foregroundStyle(Theme.textTertiary)
+                }
+            }
+            if !mine { Spacer(minLength: 48) }
+        }
+        .contextMenu {
+            if mine || canModerate {
+                Button(role: .destructive) {
+                    Task { await socket.remove(message) }
+                } label: {
+                    Label("Delete message", systemImage: "trash")
+                }
+            }
+            if !mine {
+                Button(role: .destructive) {
+                    reportingMessage = message
+                } label: {
+                    Label("Report", systemImage: "flag")
+                }
+            }
+        }
+    }
+
+    // MARK: Input
+
+    private var inputBar: some View {
+        HStack(spacing: 10) {
+            TextField("", text: $draft,
+                      prompt: Text("Message \(community.name)…").foregroundColor(.gray),
+                      axis: .vertical)
+                .lineLimit(1...4)
+                #if os(iOS)
+                .textInputAutocapitalization(.sentences)
+                #endif
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: 20))
+                .foregroundStyle(Theme.textPrimary)
+                .focused($isInputFocused)
+
+            Button {
+                let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { return }
+                socket.send(text)
+                draft = ""
+                Haptics.light()
+            } label: {
+                Image(systemName: "paperplane.fill")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(draft.trimmingCharacters(in: .whitespaces).isEmpty
+                                     ? Theme.textTertiary : Theme.onAccent)
+                    .frame(width: 36, height: 36)
+                    .background(draft.trimmingCharacters(in: .whitespaces).isEmpty
+                                ? AnyShapeStyle(Theme.fill) : AnyShapeStyle(Theme.accentGradient),
+                                in: Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(Theme.background.opacity(0.95))
+    }
+
+    private func reportMessage(_ message: CommunityMessageDTO, reason: String) async {
+        do {
+            try await service.report(
+                community.id,
+                reason: "Chat message \"\(message.content.prefix(120))\": \(reason)",
+                targetType: "message",
+                targetUserID: message.authorID
+            )
+            Toasts.shared.show("Thanks — our team will review this message.", icon: "flag")
+        } catch {
+            Toasts.shared.showError(error)
+        }
+    }
+}

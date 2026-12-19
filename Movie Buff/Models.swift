@@ -777,6 +777,18 @@ struct UpdateProfileInfoRequest: Codable {
     let ratingsVisibility: String?
 }
 
+// MARK: - Community chat
+
+struct CommunityMessageDTO: Codable, Identifiable, Hashable {
+    let id: UUID
+    let authorID: UUID
+    let authorName: String
+    let content: String
+    let createdAt: Date?
+    /// Set by history responses; live frames send false — compare `authorID` instead.
+    let isMine: Bool
+}
+
 // MARK: - Premiere Nights
 
 struct CommunityEventDTO: Codable, Identifiable, Hashable {

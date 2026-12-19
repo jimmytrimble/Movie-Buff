@@ -14,6 +14,9 @@ final class PushCoordinator {
     /// Set by notification-tap handling; observed by ContentView to present a deep-link sheet.
     var pendingImdbID: String?
 
+    /// A community to open (premiere-night pushes). Takes precedence over `pendingImdbID`.
+    var pendingCommunityID: UUID?
+
     /// Current OS notification permission for our app.
     var authorizationStatus: UNAuthorizationStatus = .notDetermined
 
@@ -48,7 +51,11 @@ final class PushCoordinator {
         }
     }
 
-    func handleNotificationTap(imdbID: String?) {
+    func handleNotificationTap(imdbID: String?, communityID: String? = nil) {
+        if let communityID, let uuid = UUID(uuidString: communityID) {
+            pendingCommunityID = uuid
+            return
+        }
         if let imdbID, !imdbID.isEmpty {
             pendingImdbID = imdbID
         }
@@ -56,6 +63,7 @@ final class PushCoordinator {
 
     func clearPending() {
         pendingImdbID = nil
+        pendingCommunityID = nil
     }
 
     // MARK: - Internals
@@ -141,9 +149,11 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let imdbID = response.notification.request.content.userInfo["imdbID"] as? String
+        let userInfo = response.notification.request.content.userInfo
+        let imdbID = userInfo["imdbID"] as? String
+        let communityID = userInfo["communityID"] as? String
         await MainActor.run {
-            PushCoordinator.shared.handleNotificationTap(imdbID: imdbID)
+            PushCoordinator.shared.handleNotificationTap(imdbID: imdbID, communityID: communityID)
         }
     }
 }

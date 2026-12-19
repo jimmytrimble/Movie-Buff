@@ -14,6 +14,8 @@ final class CommunityEvent: Model, @unchecked Sendable {
     @OptionalField(key: "imdb_id") var imdbID: String?
     @OptionalField(key: "poster_url") var posterURL: String?
     @Field(key: "starts_at") var startsAt: Date
+    /// When the "starting now" push was sent (nil = not yet).
+    @OptionalField(key: "notified_at") var notifiedAt: Date?
     @Timestamp(key: "created_at", on: .create) var createdAt: Date?
 
     @Children(for: \.$event) var rsvps: [CommunityEventRSVP]

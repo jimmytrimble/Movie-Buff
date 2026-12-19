@@ -5,6 +5,9 @@ let package = Package(
     name: "MovieBuffServer",
     platforms: [
         .macOS(.v13),
+        // Not deployed to iOS; declared so Xcode's iOS-destination index builds
+        // satisfy APNSCore's iOS 16 minimum.
+        .iOS(.v16),
     ],
     dependencies: [
         .package(url: "https://github.com/vapor/vapor.git", from: "4.92.0"),
