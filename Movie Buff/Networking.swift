@@ -27,11 +27,11 @@ enum APIError: LocalizedError {
     }
 }
 
-struct EmptyResponse: Codable {
+nonisolated struct EmptyResponse: Codable {
     nonisolated init() {}
 }
 
-private struct AnyEncodable: Encodable {
+private nonisolated struct AnyEncodable: Encodable {
     nonisolated let wrapped: any Encodable
     nonisolated func encode(to encoder: Encoder) throws {
         try wrapped.encode(to: encoder)
@@ -617,7 +617,7 @@ struct SubscriptionService {
     }
 }
 
-struct VerifyAppleSubscriptionRequest: Codable {
+nonisolated struct VerifyAppleSubscriptionRequest: Codable {
     let signedTransaction: String
     let productID: String
 }

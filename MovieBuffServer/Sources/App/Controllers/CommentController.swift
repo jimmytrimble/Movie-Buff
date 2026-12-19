@@ -143,6 +143,9 @@ struct CommentController: RouteCollection {
         guard !text.isEmpty else {
             throw Abort(.badRequest, reason: "Comment cannot be empty")
         }
+        guard text.count <= 2000 else {
+            throw Abort(.badRequest, reason: "Keep comments under 2000 characters.")
+        }
 
         // Only allow one level of nesting: if `parentID` refers to a reply, hoist to its parent.
         var effectiveParentID: Comment.IDValue? = nil

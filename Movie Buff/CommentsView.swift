@@ -287,10 +287,8 @@ struct CommentsView: View {
         HStack(spacing: 8) {
             Image(systemName: "arrowshape.turn.up.left.fill")
                 .font(.caption).foregroundStyle(Theme.gold)
-            Text("Replying to ")
-                .font(.caption).foregroundStyle(Theme.textSecondary) +
-            Text(target.author.displayName ?? target.author.email)
-                .font(.caption.weight(.semibold)).foregroundStyle(Theme.textPrimary)
+            Text("Replying to \(Text(target.author.displayName ?? target.author.email).font(.caption.weight(.semibold)).foregroundStyle(Theme.textPrimary))")
+                .font(.caption).foregroundStyle(Theme.textSecondary)
             Spacer()
             Button {
                 replyingTo = nil

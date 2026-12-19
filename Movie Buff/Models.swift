@@ -1,6 +1,6 @@
 import Foundation
 
-struct User: Codable, Identifiable, Hashable {
+nonisolated struct User: Codable, Identifiable, Hashable {
     let id: UUID?
     let email: String
     let displayName: String?
@@ -22,7 +22,7 @@ struct User: Codable, Identifiable, Hashable {
 }
 
 /// Who can see a profile section. Raw values match the server.
-enum ProfileVisibility: String, Codable, CaseIterable, Identifiable {
+nonisolated enum ProfileVisibility: String, Codable, CaseIterable, Identifiable {
     case `private`
     case friends
     case `public`
@@ -37,7 +37,7 @@ enum ProfileVisibility: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-struct RegisterRequest: Codable {
+nonisolated struct RegisterRequest: Codable {
     let email: String
     let password: String
     let displayName: String
@@ -47,13 +47,13 @@ struct RegisterRequest: Codable {
 
 // MARK: - Communities
 
-struct CommunityReportRequest: Codable {
+nonisolated struct CommunityReportRequest: Codable {
     let reason: String
     let targetType: String?
     let targetUserID: UUID?
 }
 
-struct CommunityDTO: Codable, Identifiable, Hashable {
+nonisolated struct CommunityDTO: Codable, Identifiable, Hashable {
     let id: UUID
     let name: String
     let slug: String
@@ -71,7 +71,7 @@ struct CommunityDTO: Codable, Identifiable, Hashable {
 }
 
 /// A user-proposed community gathering votes to go live (Phase 1b).
-struct CommunityProposalDTO: Codable, Identifiable, Hashable {
+nonisolated struct CommunityProposalDTO: Codable, Identifiable, Hashable {
     let id: UUID
     let name: String
     let description: String
@@ -85,20 +85,20 @@ struct CommunityProposalDTO: Codable, Identifiable, Hashable {
     let createdAt: Date?
 }
 
-struct CreateCommunityProposalRequest: Codable {
+nonisolated struct CreateCommunityProposalRequest: Codable {
     let name: String
     let description: String
     let category: String?
 }
 
 /// Starting an open-join watch party inside a community.
-struct CreateCommunityPartyRequest: Codable {
+nonisolated struct CreateCommunityPartyRequest: Codable {
     let genre: String?
 }
 
 // MARK: - Audio rooms
 
-struct CommunityRoomDTO: Codable, Identifiable, Hashable {
+nonisolated struct CommunityRoomDTO: Codable, Identifiable, Hashable {
     let id: UUID
     let title: String
     let status: String
@@ -107,12 +107,12 @@ struct CommunityRoomDTO: Codable, Identifiable, Hashable {
     let isHost: Bool
 }
 
-struct CreateRoomRequest: Codable {
+nonisolated struct CreateRoomRequest: Codable {
     let title: String
 }
 
 /// Everything needed to connect to LiveKit for a room.
-struct JoinRoomResponse: Codable, Identifiable {
+nonisolated struct JoinRoomResponse: Codable, Identifiable {
     let roomID: UUID
     let title: String
     let serverURL: String
@@ -125,12 +125,12 @@ struct JoinRoomResponse: Codable, Identifiable {
     var id: UUID { roomID }
 }
 
-struct AuthResponse: Codable {
+nonisolated struct AuthResponse: Codable {
     let token: String
     let user: User
 }
 
-struct SavedMovie: Codable, Identifiable, Hashable {
+nonisolated struct SavedMovie: Codable, Identifiable, Hashable {
     let imdbID: String
     let title: String
     let year: String?
@@ -154,14 +154,14 @@ struct SavedMovie: Codable, Identifiable, Hashable {
     }
 }
 
-struct SaveMovieRequest: Codable {
+nonisolated struct SaveMovieRequest: Codable {
     let imdbID: String
     let title: String
     let year: String?
     let posterURL: String?
 }
 
-struct UserDTO: Codable, Identifiable, Hashable {
+nonisolated struct UserDTO: Codable, Identifiable, Hashable {
     let id: UUID
     let email: String
     let displayName: String?
@@ -184,18 +184,18 @@ struct UserDTO: Codable, Identifiable, Hashable {
     }
 }
 
-enum FriendshipStatus: String, Codable, Hashable {
+nonisolated enum FriendshipStatus: String, Codable, Hashable {
     case pending
     case accepted
     case blocked
 }
 
-enum FriendDirection: String, Codable, Hashable {
+nonisolated enum FriendDirection: String, Codable, Hashable {
     case incoming
     case outgoing
 }
 
-struct FriendDTO: Codable, Identifiable, Hashable {
+nonisolated struct FriendDTO: Codable, Identifiable, Hashable {
     let friendshipID: UUID
     let user: UserDTO
     let status: FriendshipStatus
@@ -209,11 +209,11 @@ struct FriendDTO: Codable, Identifiable, Hashable {
     }
 }
 
-struct FriendRequestBody: Codable {
+nonisolated struct FriendRequestBody: Codable {
     let email: String
 }
 
-struct ShareMovieRequest: Codable {
+nonisolated struct ShareMovieRequest: Codable {
     let imdbID: String
     let title: String
     let year: String?
@@ -221,7 +221,7 @@ struct ShareMovieRequest: Codable {
     let message: String?
 }
 
-struct SharedMovieDTO: Codable, Identifiable, Hashable {
+nonisolated struct SharedMovieDTO: Codable, Identifiable, Hashable {
     let id: UUID
     let fromUser: UserDTO
     let imdbID: String
@@ -232,27 +232,27 @@ struct SharedMovieDTO: Codable, Identifiable, Hashable {
     let isRead: Bool
 }
 
-struct UnreadCountResponse: Codable {
+nonisolated struct UnreadCountResponse: Codable {
     let count: Int
 }
 
-struct RegisterDeviceTokenRequest: Codable {
+nonisolated struct RegisterDeviceTokenRequest: Codable {
     let token: String
     let platform: String
 }
 
-struct UpdateProfileRequest: Codable {
+nonisolated struct UpdateProfileRequest: Codable {
     let email: String?
     let displayName: String?
     let currentPassword: String?
     let newPassword: String?
 }
 
-struct ForgotPasswordRequest: Codable {
+nonisolated struct ForgotPasswordRequest: Codable {
     let email: String
 }
 
-struct ResetPasswordRequest: Codable {
+nonisolated struct ResetPasswordRequest: Codable {
     let email: String
     let code: String
     let newPassword: String
@@ -260,27 +260,27 @@ struct ResetPasswordRequest: Codable {
 
 // MARK: - Watch Party (Movie Match)
 
-enum WatchPartySource: String, Codable {
+nonisolated enum WatchPartySource: String, Codable {
     case shuffle
     case genre
     case all
 }
 
-enum WatchPartyStatus: String, Codable {
+nonisolated enum WatchPartyStatus: String, Codable {
     case lobby      // invites sent; waiting for everyone to mark ready
     case active     // everyone ready — swiping
     case matched
     case ended
 }
 
-enum WatchPartyParticipantStatus: String, Codable {
+nonisolated enum WatchPartyParticipantStatus: String, Codable {
     case invited
     case ready
     case declined
     case left
 }
 
-struct WatchPartyDeckEntry: Codable, Identifiable, Hashable {
+nonisolated struct WatchPartyDeckEntry: Codable, Identifiable, Hashable {
     let imdbID: String
     let title: String
     let year: String?
@@ -294,7 +294,7 @@ struct WatchPartyDeckEntry: Codable, Identifiable, Hashable {
     }
 }
 
-struct WatchPartyParticipantDTO: Codable, Identifiable, Hashable {
+nonisolated struct WatchPartyParticipantDTO: Codable, Identifiable, Hashable {
     let user: UserDTO
     let status: String
     let isHost: Bool
@@ -311,7 +311,7 @@ struct WatchPartyParticipantDTO: Codable, Identifiable, Hashable {
     }
 }
 
-struct WatchPartyDTO: Codable, Identifiable, Hashable {
+nonisolated struct WatchPartyDTO: Codable, Identifiable, Hashable {
     let id: UUID
     let host: UserDTO
     let participants: [WatchPartyParticipantDTO]
@@ -365,12 +365,12 @@ struct WatchPartyDTO: Codable, Identifiable, Hashable {
 
 // MARK: - Comments
 
-enum CommentFilter: String, Codable {
+nonisolated enum CommentFilter: String, Codable {
     case all
     case friends
 }
 
-struct CommentDTO: Codable, Identifiable, Hashable {
+nonisolated struct CommentDTO: Codable, Identifiable, Hashable {
     let id: UUID
     let author: UserDTO
     let content: String
@@ -391,12 +391,12 @@ struct CommentDTO: Codable, Identifiable, Hashable {
     }
 }
 
-struct CommentPage: Codable {
+nonisolated struct CommentPage: Codable {
     let comments: [CommentDTO]
     let hasMore: Bool
 }
 
-struct CreateCommentRequest: Codable {
+nonisolated struct CreateCommentRequest: Codable {
     let content: String
     let parentID: UUID?
     let isSpoiler: Bool?
@@ -405,7 +405,7 @@ struct CreateCommentRequest: Codable {
 }
 
 /// The caller's watch position in a series; both nil = not set.
-struct WatchProgressDTO: Codable, Hashable {
+nonisolated struct WatchProgressDTO: Codable, Hashable {
     let season: Int?
     let episode: Int?
 
@@ -422,16 +422,16 @@ struct WatchProgressDTO: Codable, Hashable {
     }
 }
 
-struct LikeResult: Codable {
+nonisolated struct LikeResult: Codable {
     let likeCount: Int
     let isLiked: Bool
 }
 
-struct ReportCommentRequest: Codable {
+nonisolated struct ReportCommentRequest: Codable {
     let reason: String
 }
 
-struct CreateWatchPartyRequest: Codable {
+nonisolated struct CreateWatchPartyRequest: Codable {
     let inviteeIDs: [UUID]
     let source: String
     let genre: String?
@@ -439,33 +439,33 @@ struct CreateWatchPartyRequest: Codable {
     let onlyShared: Bool?
 }
 
-struct InviteMoreRequest: Codable {
+nonisolated struct InviteMoreRequest: Codable {
     let inviteeIDs: [UUID]
 }
 
-struct WatchPartyVoteRequest: Codable {
+nonisolated struct WatchPartyVoteRequest: Codable {
     let imdbID: String
     let vote: Bool
 }
 
-struct WatchPartyVoteResult: Codable {
+nonisolated struct WatchPartyVoteResult: Codable {
     let party: WatchPartyDTO
     let matchTriggered: Bool
 }
 
 // MARK: - Reels
 
-enum ReelRatingValue: String, Codable {
+nonisolated enum ReelRatingValue: String, Codable {
     case up
     case down
 }
 
-struct RateReelRequest: Codable {
+nonisolated struct RateReelRequest: Codable {
     let rating: String
     let genres: [String]
 }
 
-struct ReelRatingEntry: Codable, Identifiable, Hashable {
+nonisolated struct ReelRatingEntry: Codable, Identifiable, Hashable {
     let imdbID: String
     let rating: String
 
@@ -473,7 +473,7 @@ struct ReelRatingEntry: Codable, Identifiable, Hashable {
     var value: ReelRatingValue? { ReelRatingValue(rawValue: rating) }
 }
 
-struct ReelEntry: Codable, Identifiable, Hashable {
+nonisolated struct ReelEntry: Codable, Identifiable, Hashable {
     let imdbID: String
     let title: String
     let year: String?
@@ -509,7 +509,7 @@ struct ReelEntry: Codable, Identifiable, Hashable {
     }
 }
 
-struct StreamingSource: Codable, Hashable, Identifiable {
+nonisolated struct StreamingSource: Codable, Hashable, Identifiable {
     let name: String
     let type: String
     let price: Double?
@@ -571,7 +571,7 @@ struct StreamingSource: Codable, Hashable, Identifiable {
 
 /// The canonical streaming services a user can mark as "mine" in their profile.
 /// Mirrors the server's `StreamingCatalog` — keep the two lists in sync.
-enum StreamingServiceOptions {
+nonisolated enum StreamingServiceOptions {
     static let all: [String] = [
         "Netflix", "Hulu", "Max", "Disney+", "Prime Video", "Apple TV+",
         "Paramount+", "Peacock", "Starz", "AMC+", "Crunchyroll",
@@ -622,7 +622,7 @@ enum StreamingServiceOptions {
     }
 }
 
-struct MovieSummary: Codable, Identifiable, Hashable {
+nonisolated struct MovieSummary: Codable, Identifiable, Hashable {
     let title: String
     let year: String?
     let imdbID: String
@@ -645,7 +645,7 @@ struct MovieSummary: Codable, Identifiable, Hashable {
     }
 }
 
-struct MovieSearchResponse: Codable {
+nonisolated struct MovieSearchResponse: Codable {
     let search: [MovieSummary]?
     let totalResults: String?
     let response: String?
@@ -659,7 +659,7 @@ struct MovieSearchResponse: Codable {
     var movies: [MovieSummary] { search ?? [] }
 }
 
-struct MovieDetail: Codable, Identifiable, Hashable {
+nonisolated struct MovieDetail: Codable, Identifiable, Hashable {
     let title: String
     let year: String?
     let rated: String?
@@ -713,7 +713,7 @@ struct MovieDetail: Codable, Identifiable, Hashable {
 }
 // MARK: - People
 
-struct PersonSummary: Codable, Identifiable, Hashable {
+nonisolated struct PersonSummary: Codable, Identifiable, Hashable {
     let tmdbID: Int
     let name: String
     let profileURL: String?
@@ -723,12 +723,12 @@ struct PersonSummary: Codable, Identifiable, Hashable {
     var profileImageURL: URL? { profileURL.flatMap(URL.init(string:)) }
 }
 
-struct PersonSearchResponse: Codable {
+nonisolated struct PersonSearchResponse: Codable {
     let results: [PersonSummary]
 }
 
 /// A cast or crew member on a movie, with the TMDb id for navigation into PersonView.
-struct CreditPerson: Codable, Identifiable, Hashable {
+nonisolated struct CreditPerson: Codable, Identifiable, Hashable {
     let tmdbID: Int
     let name: String
     let role: String?
@@ -741,12 +741,12 @@ struct CreditPerson: Codable, Identifiable, Hashable {
     }
 }
 
-struct MovieCredits: Codable, Hashable {
+nonisolated struct MovieCredits: Codable, Hashable {
     let cast: [CreditPerson]
     let directors: [CreditPerson]
 }
 
-struct PersonMovieCredit: Codable, Identifiable, Hashable {
+nonisolated struct PersonMovieCredit: Codable, Identifiable, Hashable {
     let imdbID: String
     let title: String
     let year: String?
@@ -763,13 +763,13 @@ struct PersonMovieCredit: Codable, Identifiable, Hashable {
     }
 }
 
-struct PersonMovieCreditsResponse: Codable {
+nonisolated struct PersonMovieCreditsResponse: Codable {
     let results: [PersonMovieCredit]
 }
 
 // MARK: - Profiles
 
-struct ProfileDTO: Codable, Hashable {
+nonisolated struct ProfileDTO: Codable, Hashable {
     let user: UserDTO
     let isSelf: Bool
     let isFriend: Bool
@@ -780,7 +780,7 @@ struct ProfileDTO: Codable, Hashable {
     let ratings: [ProfileRatingDTO]
 }
 
-struct ProfileCommentDTO: Codable, Identifiable, Hashable {
+nonisolated struct ProfileCommentDTO: Codable, Identifiable, Hashable {
     let id: UUID
     let imdbID: String
     let content: String
@@ -788,7 +788,7 @@ struct ProfileCommentDTO: Codable, Identifiable, Hashable {
     let createdAt: Date?
 }
 
-struct ProfileRatingDTO: Codable, Identifiable, Hashable {
+nonisolated struct ProfileRatingDTO: Codable, Identifiable, Hashable {
     let imdbID: String
     let rating: String
 
@@ -796,7 +796,7 @@ struct ProfileRatingDTO: Codable, Identifiable, Hashable {
     var value: ReelRatingValue? { ReelRatingValue(rawValue: rating) }
 }
 
-struct UpdateProfileInfoRequest: Codable {
+nonisolated struct UpdateProfileInfoRequest: Codable {
     let bio: String?
     let name: String?
     let interests: [String]?
@@ -809,7 +809,7 @@ struct UpdateProfileInfoRequest: Codable {
 
 // MARK: - Community chat
 
-struct CommunityMessageDTO: Codable, Identifiable, Hashable {
+nonisolated struct CommunityMessageDTO: Codable, Identifiable, Hashable {
     let id: UUID
     let authorID: UUID
     let authorName: String
@@ -821,7 +821,7 @@ struct CommunityMessageDTO: Codable, Identifiable, Hashable {
 
 // MARK: - Premiere Nights
 
-struct CommunityEventDTO: Codable, Identifiable, Hashable {
+nonisolated struct CommunityEventDTO: Codable, Identifiable, Hashable {
     let id: UUID
     let movieTitle: String
     let imdbID: String?
@@ -839,7 +839,7 @@ struct CommunityEventDTO: Codable, Identifiable, Hashable {
     }
 }
 
-struct CreateCommunityEventRequest: Codable {
+nonisolated struct CreateCommunityEventRequest: Codable {
     let movieTitle: String
     let imdbID: String?
     let posterURL: String?
@@ -848,7 +848,7 @@ struct CreateCommunityEventRequest: Codable {
 
 // MARK: - Taste match & Wrapped
 
-struct TasteMatchDTO: Codable, Hashable {
+nonisolated struct TasteMatchDTO: Codable, Hashable {
     let score: Int
     let hasEnoughData: Bool
     let sharedTitleCount: Int
@@ -856,7 +856,7 @@ struct TasteMatchDTO: Codable, Hashable {
     let bothLoved: [TasteMatchTitleDTO]
 }
 
-struct TasteMatchTitleDTO: Codable, Identifiable, Hashable {
+nonisolated struct TasteMatchTitleDTO: Codable, Identifiable, Hashable {
     let imdbID: String
     let title: String
     let poster: String?
@@ -868,7 +868,7 @@ struct TasteMatchTitleDTO: Codable, Identifiable, Hashable {
     }
 }
 
-struct WrappedDTO: Codable, Hashable {
+nonisolated struct WrappedDTO: Codable, Hashable {
     let year: Int
     let totalWatched: Int
     let totalSaved: Int
@@ -881,7 +881,7 @@ struct WrappedDTO: Codable, Hashable {
     let posterWall: [WrappedTitleDTO]
 }
 
-struct WrappedTitleDTO: Codable, Identifiable, Hashable {
+nonisolated struct WrappedTitleDTO: Codable, Identifiable, Hashable {
     let imdbID: String
     let title: String
     let poster: String?
@@ -894,13 +894,13 @@ struct WrappedTitleDTO: Codable, Identifiable, Hashable {
     }
 }
 
-struct UploadAvatarRequest: Codable {
+nonisolated struct UploadAvatarRequest: Codable {
     let imageBase64: String
 }
 
 // MARK: - Messaging
 
-struct MessageMovieDTO: Codable, Hashable {
+nonisolated struct MessageMovieDTO: Codable, Hashable {
     let imdbID: String
     let title: String
     let year: String?
@@ -912,7 +912,7 @@ struct MessageMovieDTO: Codable, Hashable {
     }
 }
 
-struct MessageDTO: Codable, Identifiable, Hashable {
+nonisolated struct MessageDTO: Codable, Identifiable, Hashable {
     let id: UUID
     let senderID: UUID
     let recipientID: UUID
@@ -923,7 +923,7 @@ struct MessageDTO: Codable, Identifiable, Hashable {
     let isMine: Bool
 }
 
-struct ConversationDTO: Codable, Identifiable, Hashable {
+nonisolated struct ConversationDTO: Codable, Identifiable, Hashable {
     let user: UserDTO
     let lastMessage: MessageDTO
     let unreadCount: Int
@@ -931,18 +931,18 @@ struct ConversationDTO: Codable, Identifiable, Hashable {
     var id: UUID { user.id }
 }
 
-struct SendMessageRequest: Codable {
+nonisolated struct SendMessageRequest: Codable {
     let body: String?
     let movie: MessageMovieDTO?
 }
 
-struct ReportUserRequest: Codable {
+nonisolated struct ReportUserRequest: Codable {
     let reason: String
 }
 
 // MARK: - Browse feed
 
-struct FeedItem: Codable, Identifiable, Hashable {
+nonisolated struct FeedItem: Codable, Identifiable, Hashable {
     let imdbID: String
     let title: String
     let year: String?
@@ -966,14 +966,14 @@ struct FeedItem: Codable, Identifiable, Hashable {
     }
 }
 
-struct FeedSection: Codable, Identifiable, Hashable {
+nonisolated struct FeedSection: Codable, Identifiable, Hashable {
     let id: String
     let title: String
     let kind: String   // "carousel" | "friends"
     let items: [FeedItem]
 }
 
-struct FeedResponse: Codable {
+nonisolated struct FeedResponse: Codable {
     let sections: [FeedSection]
 }
 

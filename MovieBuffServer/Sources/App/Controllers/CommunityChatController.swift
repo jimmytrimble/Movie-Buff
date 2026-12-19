@@ -258,15 +258,15 @@ struct IncomingChatFrame: Codable {
 
 /// Server → client frames, encoded once as JSON strings for broadcast.
 enum ChatFrame {
-    private struct MessageFrame: Codable {
+    private struct MessageFrame: Encodable {
         let type = "message"
         let message: CommunityMessageDTO
     }
-    private struct DeletedFrame: Codable {
+    private struct DeletedFrame: Encodable {
         let type = "deleted"
         let messageID: UUID
     }
-    private struct ErrorFrame: Codable {
+    private struct ErrorFrame: Encodable {
         let type = "error"
         let reason: String
     }

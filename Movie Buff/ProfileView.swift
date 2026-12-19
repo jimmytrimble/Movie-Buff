@@ -743,6 +743,8 @@ struct AccountSettingsView: View {
     @State private var errorMessage: String?
     @State private var successMessage: String?
     @State private var showingDeleteConfirm = false
+    /// Second safety gate — deleting only proceeds after BOTH confirmations.
+    @State private var showingFinalDeleteConfirm = false
     @State private var isDeleting = false
     @AppStorage(AppThemeMode.storageKey) private var themeModeRaw = AppThemeMode.system.rawValue
 
@@ -750,20 +752,23 @@ struct AccountSettingsView: View {
     private var currentDisplayName: String { auth.user?.displayName ?? "" }
 
     private var wantsPasswordChange: Bool {
-        !newPassword.isEmpty || !confirmPassword.isEmpty || !currentPassword.isEmpty
+        !newPassword.isEmpty || !confirmPassword.isEmpty
     }
+    private var emailChanged: Bool { !email.isEmpty && email != currentEmail }
     private var passwordTooShort: Bool { !newPassword.isEmpty && newPassword.count < 8 }
     private var passwordMismatch: Bool { !confirmPassword.isEmpty && confirmPassword != newPassword }
 
     private var canSave: Bool {
         if isSaving { return false }
-        let emailChanged = !email.isEmpty && email != currentEmail
         let nameChanged = !displayName.isEmpty && displayName != currentDisplayName
         if wantsPasswordChange {
             guard !currentPassword.isEmpty, newPassword.count >= 8, confirmPassword == newPassword
             else { return false }
             return true
         }
+        // Changing the email requires re-entering the current password (the server
+        // enforces this too — it stops a stolen session from hijacking the account).
+        if emailChanged && currentPassword.isEmpty { return false }
         return emailChanged || nameChanged
     }
 
@@ -793,6 +798,9 @@ struct AccountSettingsView: View {
                             #endif
                             .autocorrectionDisabled()
                             .modifier(ProfileFieldStyle())
+                        if emailChanged && currentPassword.isEmpty {
+                            hint("To change your email, also enter your current password below.")
+                        }
                         fieldLabel("Display Name")
                         TextField("", text: $displayName,
                                   prompt: Text(currentDisplayName).foregroundColor(.gray))
@@ -840,12 +848,20 @@ struct AccountSettingsView: View {
             isPresented: $showingDeleteConfirm,
             titleVisibility: .visible
         ) {
-            Button("Delete Account", role: .destructive) {
-                Task { await deleteAccount() }
+            Button("Continue", role: .destructive) {
+                showingFinalDeleteConfirm = true
             }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This permanently deletes your profile, lists, comments, messages, and friends. This can't be undone.")
+        }
+        .alert("Are you absolutely sure?", isPresented: $showingFinalDeleteConfirm) {
+            Button("Delete Everything", role: .destructive) {
+                Task { await deleteAccount() }
+            }
+            Button("Keep My Account", role: .cancel) {}
+        } message: {
+            Text("Last check: your account and every trace of your activity will be gone forever. There is no way to recover it.")
         }
         .navigationTitle("Account & Security")
         #if os(iOS)
@@ -891,15 +907,18 @@ struct AccountSettingsView: View {
             showingDeleteConfirm = true
         } label: {
             HStack {
-                if isDeleting { ProgressView().tint(Theme.textSecondary) }
-                else { Image(systemName: "trash") }
+                if isDeleting { ProgressView().tint(.red) }
+                else { Image(systemName: "trash.fill") }
                 Text("Delete Account").font(.headline)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
-            .foregroundStyle(Theme.textSecondary)
+            // Deliberately loud: destructive red so it can't be mistaken for a
+            // normal action (the two confirmations are the real safety net).
+            .foregroundStyle(.red)
+            .background(Color.red.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
             .overlay(
-                RoundedRectangle(cornerRadius: 12).stroke(Theme.divider, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 12).stroke(Color.red.opacity(0.45), lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
@@ -958,14 +977,14 @@ struct AccountSettingsView: View {
 
         let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let emailChanged = trimmedEmail != currentEmail
+        let emailChanged = trimmedEmail != currentEmail && !trimmedEmail.isEmpty
         let nameChanged = trimmedName != currentDisplayName
 
         do {
             try await auth.updateProfile(
                 email: emailChanged ? trimmedEmail : nil,
                 displayName: nameChanged ? trimmedName : nil,
-                currentPassword: wantsPasswordChange ? currentPassword : nil,
+                currentPassword: (wantsPasswordChange || emailChanged) ? currentPassword : nil,
                 newPassword: wantsPasswordChange ? newPassword : nil
             )
             successMessage = "Profile updated."

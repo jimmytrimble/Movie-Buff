@@ -84,7 +84,8 @@ struct CommunityEventController: RouteCollection {
         guard let eventID = req.parameters.get("eventID", as: UUID.self) else {
             throw Abort(.badRequest, reason: "Invalid eventID")
         }
-        let event = try await findEvent(eventID, in: community, on: req.db)
+        // Validates the event exists and belongs to this community before touching RSVPs.
+        _ = try await findEvent(eventID, in: community, on: req.db)
 
         if let existing = try await CommunityEventRSVP.query(on: req.db)
             .filter(\.$event.$id == eventID)

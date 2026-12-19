@@ -130,6 +130,13 @@ struct AuthController: RouteCollection {
                 guard newEmail.contains("@") else {
                     throw Abort(.badRequest, reason: "Invalid email")
                 }
+                // Changing the sign-in identity requires re-proving the password,
+                // so a leaked session token alone can't take over the account
+                // (email change → password reset would otherwise complete the theft).
+                guard let currentPassword = body.currentPassword,
+                      (try? Bcrypt.verify(currentPassword, created: user.passwordHash)) == true else {
+                    throw Abort(.unauthorized, reason: "Enter your current password to change your email.")
+                }
                 if try await User.query(on: req.db)
                     .filter(\.$email == newEmail)
                     .first() != nil
@@ -213,13 +220,26 @@ struct AuthController: RouteCollection {
         }
         let userID = try user.requireID()
 
+        // Look the token up by user (not by code) so wrong guesses can be counted —
+        // after a few misses the token burns, making the 6-digit code unguessable
+        // even from many IPs.
         guard let token = try await PasswordResetToken.query(on: req.db)
             .filter(\.$user.$id == userID)
-            .filter(\.$token == body.code)
             .filter(\.$used == false)
+            .sort(\.$createdAt, .descending)
             .first(),
             token.expiresAt > Date()
         else {
+            throw Abort(.badRequest, reason: "Invalid or expired code")
+        }
+        guard token.token == body.code else {
+            let attempts = (token.attempts ?? 0) + 1
+            if attempts >= 5 {
+                try await token.delete(on: req.db)
+            } else {
+                token.attempts = attempts
+                try await token.save(on: req.db)
+            }
             throw Abort(.badRequest, reason: "Invalid or expired code")
         }
 

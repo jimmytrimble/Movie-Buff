@@ -140,6 +140,9 @@ struct MessageController: RouteCollection {
         guard hasText || body.movie != nil else {
             throw Abort(.badRequest, reason: "Message must have text or a movie")
         }
+        if let trimmedText, trimmedText.count > 2000 {
+            throw Abort(.badRequest, reason: "Keep messages under 2000 characters.")
+        }
 
         try await requireAcceptedFriendship(userID: userID, otherID: recipientID, on: req.db)
         if try await SafetyController.isBlockedBetween(userID, recipientID, on: req.db) {

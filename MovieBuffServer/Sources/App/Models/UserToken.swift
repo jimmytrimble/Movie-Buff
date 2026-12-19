@@ -19,7 +19,15 @@ final class UserToken: Model, @unchecked Sendable {
 }
 
 extension UserToken: ModelTokenAuthenticatable {
+    /// Sessions silently expire after this long; the client's 401 handling sends
+    /// the user back through sign-in. Caps the blast radius of a leaked token.
+    static let lifetime: TimeInterval = 90 * 24 * 60 * 60   // 90 days
+
     static let valueKey = \UserToken.$value
     static let userKey = \UserToken.$user
-    var isValid: Bool { true }
+
+    var isValid: Bool {
+        guard let createdAt else { return false }
+        return Date().timeIntervalSince(createdAt) < Self.lifetime
+    }
 }

@@ -83,8 +83,8 @@ struct VideoAnalyzer {
         request.usesLanguageCorrection = true
         let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
         guard (try? handler.perform([request])) != nil else { return nil }
-        let lines = (request.results as? [VNRecognizedTextObservation])?
-            .compactMap { $0.topCandidates(1).first?.string } ?? []
+        let lines = (request.results ?? [])
+            .compactMap { $0.topCandidates(1).first?.string }
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 

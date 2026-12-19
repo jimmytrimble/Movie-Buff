@@ -277,8 +277,11 @@ struct PosterAppear: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        content.scrollTransition { view, phase in
-            let active = !reduceMotion && !phase.isIdentity
+        // Copy the environment value so the Sendable transition closure doesn't
+        // touch main-actor state.
+        let reduce = reduceMotion
+        return content.scrollTransition { view, phase in
+            let active = !reduce && !phase.isIdentity
             return view
                 .opacity(active ? 0.4 : 1)
                 .scaleEffect(active ? 0.9 : 1)

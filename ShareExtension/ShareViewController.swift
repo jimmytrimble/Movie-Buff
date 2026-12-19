@@ -239,7 +239,7 @@ final class ShareModel {
         }
     }
 
-    private static func copyToTemp(_ url: URL) -> URL? {
+    private nonisolated static func copyToTemp(_ url: URL) -> URL? {
         let ext = url.pathExtension.isEmpty ? "mov" : url.pathExtension
         let dest = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
@@ -254,7 +254,7 @@ final class ShareModel {
         }
     }
 
-    private static func writeTemp(_ data: Data, ext: String = "mov") -> URL? {
+    private nonisolated static func writeTemp(_ data: Data, ext: String = "mov") -> URL? {
         let dest = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
             .appendingPathExtension(ext)
