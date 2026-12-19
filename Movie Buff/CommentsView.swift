@@ -3,6 +3,8 @@ import SwiftUI
 struct CommentsView: View {
     let imdbID: String
     let movieTitle: String
+    /// Series get episode-gated, spoiler-safe discussion (progress marker + tags).
+    var isSeries: Bool = false
 
     @Environment(\.dismiss) private var dismiss
     @State private var comments: [CommentDTO] = []
@@ -25,6 +27,10 @@ struct CommentsView: View {
     // Spoiler state
     @State private var draftIsSpoiler: Bool = false
     @State private var revealedSpoilers: Set<UUID> = []
+    // Episode gating (series only)
+    @State private var myProgress = WatchProgressDTO(season: nil, episode: nil)
+    @State private var showingProgressSheet = false
+    @State private var draftTagsEpisode = false
 
     private let service = CommentService()
 
@@ -72,6 +78,42 @@ struct CommentsView: View {
                 .presentationDetents([.medium])
                 #endif
             }
+            .sheet(isPresented: $showingProgressSheet) {
+                WatchProgressSheet(showTitle: movieTitle, progress: myProgress) { updated in
+                    Task { await saveProgress(updated) }
+                }
+                #if os(iOS)
+                .presentationDetents([.height(380)])
+                #endif
+            }
+        }
+    }
+
+    // MARK: - Episode gating
+
+    /// Non-nil when this comment should sit behind an episode gate for the current
+    /// reader: it's tagged beyond their progress (or they have no progress set).
+    private func episodeGate(for comment: CommentDTO) -> String? {
+        guard isSeries, !comment.isMine,
+              let season = comment.season, let episode = comment.episode,
+              !revealedSpoilers.contains(comment.id),
+              myProgress.isBehind(season: season, episode: episode)
+        else { return nil }
+        return "S\(season) · E\(episode) — ahead of you"
+    }
+
+    private func saveProgress(_ updated: WatchProgressDTO) async {
+        do {
+            if let season = updated.season, let episode = updated.episode {
+                myProgress = try await service.setProgress(imdbID: imdbID, season: season, episode: episode)
+                Toasts.shared.show("Caught up through S\(season) · E\(episode). Anything beyond stays hidden.",
+                                   icon: "eye.slash")
+            } else {
+                try await service.clearProgress(imdbID: imdbID)
+                myProgress = WatchProgressDTO(season: nil, episode: nil)
+            }
+        } catch {
+            Toasts.shared.showError(error)
         }
     }
 
@@ -82,6 +124,21 @@ struct CommentsView: View {
             filterPill(label: "All", value: .all)
             filterPill(label: "Friends", value: .friends)
             Spacer()
+            if isSeries {
+                Button { showingProgressSheet = true } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "eye.slash").font(.caption)
+                        Text(myProgress.label.map { "I'm on \($0)" } ?? "Set my episode")
+                            .font(.footnote.weight(.semibold))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(Theme.fill))
+                    .foregroundStyle(Theme.gold)
+                    .overlay(Capsule().stroke(Theme.gold.opacity(0.4), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+            }
         }
         .padding(.horizontal)
         .padding(.top, 6)
@@ -148,6 +205,7 @@ struct CommentsView: View {
                 comment: comment,
                 isReply: false,
                 isRevealed: revealedSpoilers.contains(comment.id),
+                episodeGate: episodeGate(for: comment),
                 onLike: { Task { await toggleLike(comment) } },
                 onReply: { replyingTo = comment; isInputFocused = true },
                 onDelete: { Task { await deleteComment(comment) } },
@@ -173,6 +231,7 @@ struct CommentsView: View {
                         comment: reply,
                         isReply: true,
                         isRevealed: revealedSpoilers.contains(reply.id),
+                        episodeGate: episodeGate(for: reply),
                         onLike: { Task { await toggleLike(reply) } },
                         onReply: { replyingTo = parent; isInputFocused = true },
                         onDelete: { Task { await deleteComment(reply) } },
@@ -300,6 +359,23 @@ struct CommentsView: View {
                     )
                 }
                 .buttonStyle(.plain)
+
+                if isSeries, let label = myProgress.label {
+                    Button {
+                        draftTagsEpisode.toggle()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "tv").font(.caption)
+                            Text("Tag \(label)").font(.caption.weight(.semibold))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(draftTagsEpisode ? Theme.accent : Color.white.opacity(0.08)))
+                        .foregroundStyle(draftTagsEpisode ? .black : .white.opacity(0.75))
+                        .overlay(Capsule().stroke(draftTagsEpisode ? Color.clear : Color.white.opacity(0.15), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
                 Spacer()
             }
         }
@@ -325,6 +401,11 @@ struct CommentsView: View {
             hasMore = page.hasMore
         } catch {
             errorMessage = error.localizedDescription
+        }
+        // Episode progress is additive — quietly absent on older servers.
+        if isSeries, myProgress.season == nil {
+            myProgress = (try? await service.progress(imdbID: imdbID))
+                ?? WatchProgressDTO(season: nil, episode: nil)
         }
     }
 
@@ -359,8 +440,11 @@ struct CommentsView: View {
         defer { isPosting = false }
         let parent = replyingTo
         let spoiler = draftIsSpoiler
+        let tagSeason = draftTagsEpisode ? myProgress.season : nil
+        let tagEpisode = draftTagsEpisode ? myProgress.episode : nil
         do {
-            let posted = try await service.post(imdbID: imdbID, content: text, parentID: parent?.id, isSpoiler: spoiler)
+            let posted = try await service.post(imdbID: imdbID, content: text, parentID: parent?.id,
+                                                isSpoiler: spoiler, season: tagSeason, episode: tagEpisode)
             if let parent {
                 // Append to expanded replies + bump reply count.
                 expandedReplies[parent.id, default: []].append(posted)
@@ -371,7 +455,8 @@ struct CommentsView: View {
                         createdAt: old.createdAt, parentID: old.parentID,
                         replyCount: old.replyCount + 1,
                         likeCount: old.likeCount, isLiked: old.isLiked, isMine: old.isMine,
-                        isSpoiler: old.isSpoiler
+                        isSpoiler: old.isSpoiler,
+                        season: old.season, episode: old.episode
                     )
                 }
             } else {
@@ -400,7 +485,8 @@ struct CommentsView: View {
                     createdAt: old.createdAt, parentID: old.parentID,
                     replyCount: old.replyCount,
                     likeCount: result.likeCount, isLiked: result.isLiked, isMine: old.isMine,
-                    isSpoiler: old.isSpoiler
+                    isSpoiler: old.isSpoiler,
+                        season: old.season, episode: old.episode
                 )
             }
         } catch {
@@ -422,7 +508,8 @@ struct CommentsView: View {
                         createdAt: old.createdAt, parentID: old.parentID,
                         replyCount: max(0, old.replyCount - 1),
                         likeCount: old.likeCount, isLiked: old.isLiked, isMine: old.isMine,
-                        isSpoiler: old.isSpoiler
+                        isSpoiler: old.isSpoiler,
+                        season: old.season, episode: old.episode
                     )
                 }
             }
@@ -460,6 +547,9 @@ private struct CommentRow: View {
     let comment: CommentDTO
     let isReply: Bool
     let isRevealed: Bool
+    /// Non-nil when the comment is tagged beyond the reader's episode progress;
+    /// shown as the gate label instead of the generic spoiler one.
+    var episodeGate: String? = nil
     let onLike: () -> Void
     let onReply: () -> Void
     let onDelete: () -> Void
@@ -468,7 +558,7 @@ private struct CommentRow: View {
 
     /// A user's own spoiler comments always show; others' need a tap to reveal.
     private var shouldObscure: Bool {
-        comment.isSpoiler && !comment.isMine && !isRevealed
+        episodeGate != nil || (comment.isSpoiler && !comment.isMine && !isRevealed)
     }
 
     private var authorName: String {
@@ -505,6 +595,14 @@ private struct CommentRow: View {
                             .padding(.vertical, 2)
                             .background(Theme.accent, in: Capsule())
                     }
+                    if let episodeLabel = comment.episodeLabel {
+                        Text(episodeLabel)
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(Theme.gold)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Theme.gold.opacity(0.14), in: Capsule())
+                    }
                     Spacer()
                     Menu {
                         if comment.isMine {
@@ -528,8 +626,8 @@ private struct CommentRow: View {
                     if shouldObscure {
                         Button(action: onReveal) {
                             HStack(spacing: 6) {
-                                Image(systemName: "eye.slash.fill")
-                                Text("Spoiler — tap to reveal")
+                                Image(systemName: episodeGate != nil ? "tv.slash" : "eye.slash.fill")
+                                Text(episodeGate ?? "Spoiler — tap to reveal")
                             }
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Theme.onAccent)
@@ -672,6 +770,95 @@ private struct ReportSheet: View {
                         .foregroundStyle(Theme.textSecondary)
                 }
             }
+        }
+    }
+}
+
+// MARK: - Watch progress sheet (series episode gating)
+
+/// "Where are you in the show?" — season/episode steppers. Comments tagged beyond
+/// this point stay hidden behind a gate.
+struct WatchProgressSheet: View {
+    let showTitle: String
+    let progress: WatchProgressDTO
+    let onSave: (WatchProgressDTO) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var season: Int = 1
+    @State private var episode: Int = 1
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.backgroundGradient.ignoresSafeArea()
+                VStack(spacing: 18) {
+                    Text("Comments tagged past this point are hidden until you catch up.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+
+                    HStack(spacing: 0) {
+                        VStack(spacing: 4) {
+                            Text("Season").font(.caption.weight(.semibold)).foregroundStyle(Theme.textSecondary)
+                            Picker("Season", selection: $season) {
+                                ForEach(1...50, id: \.self) { Text("S\($0)").tag($0) }
+                            }
+                            .pickerStyle(.wheel)
+                            .frame(height: 120)
+                        }
+                        VStack(spacing: 4) {
+                            Text("Episode").font(.caption.weight(.semibold)).foregroundStyle(Theme.textSecondary)
+                            Picker("Episode", selection: $episode) {
+                                ForEach(1...100, id: \.self) { Text("E\($0)").tag($0) }
+                            }
+                            .pickerStyle(.wheel)
+                            .frame(height: 120)
+                        }
+                    }
+                    .padding(.horizontal)
+
+                    Button {
+                        onSave(WatchProgressDTO(season: season, episode: episode))
+                        dismiss()
+                    } label: {
+                        Text("I'm caught up through S\(season) · E\(episode)")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(Theme.accentGradient, in: RoundedRectangle(cornerRadius: 12))
+                            .foregroundStyle(Theme.onAccent)
+                    }
+                    .padding(.horizontal)
+
+                    if progress.season != nil {
+                        Button {
+                            onSave(WatchProgressDTO(season: nil, episode: nil))
+                            dismiss()
+                        } label: {
+                            Text("Clear my progress")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.textSecondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, 10)
+            }
+            .navigationTitle(showTitle)
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }.foregroundStyle(Theme.textSecondary)
+                }
+            }
+        }
+        .onAppear {
+            season = progress.season ?? 1
+            episode = progress.episode ?? 1
         }
     }
 }

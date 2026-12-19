@@ -191,9 +191,9 @@ struct ProfileView: View {
                 MovieDetailView(imdbID: movie.imdbID)
             }
             .task { await load() }
-            .sheet(isPresented: $showingWrapped) {
+            .fullScreenCover(isPresented: $showingWrapped) {
                 if let wrapped {
-                    WrappedSheet(wrapped: wrapped, displayName: identityLabel)
+                    WrappedStoryView(wrapped: wrapped, displayName: identityLabel)
                 }
             }
         }
@@ -1160,9 +1160,9 @@ struct WrappedTeaserCard: View {
                         .foregroundStyle(Theme.textSecondary)
                 }
                 Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Theme.textSecondary)
+                Image(systemName: "play.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(Theme.gold)
             }
             .padding(12)
             .background(
@@ -1195,65 +1195,13 @@ struct WrappedTeaserCard: View {
     }
 }
 
-/// Full-screen year-in-review card with a share button.
-struct WrappedSheet: View {
-    let wrapped: WrappedDTO
-    let displayName: String
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            ZStack {
-                Theme.backgroundGradient.ignoresSafeArea()
-                ScrollView {
-                    WrappedShareCard(wrapped: wrapped, displayName: displayName)
-                        .padding()
-                }
-            }
-            .navigationTitle("\(String(wrapped.year)) Wrapped")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }.foregroundStyle(Theme.accent)
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    shareButton
-                }
-            }
-        }
-    }
-
-    @MainActor
-    private var shareButton: some View {
-        // Render the card to an image so it can be shared anywhere.
-        // AsyncImage can't load inside ImageRenderer, so the share image is stats-only.
-        let renderer = ImageRenderer(
-            content: WrappedShareCard(wrapped: wrapped, displayName: displayName, showsPosters: false)
-                .frame(width: 360)
-                .background(Theme.background)
-        )
-        renderer.scale = 3
-        #if canImport(UIKit)
-        if let image = renderer.uiImage {
-            return AnyView(ShareLink(
-                item: Image(uiImage: image),
-                preview: SharePreview("My \(String(wrapped.year)) in movies", image: Image(uiImage: image))
-            ) {
-                Image(systemName: "square.and.arrow.up").foregroundStyle(Theme.accent)
-            })
-        }
-        #endif
-        return AnyView(EmptyView())
-    }
-}
-
 /// The renderable card itself (also used for the share image).
 struct WrappedShareCard: View {
     let wrapped: WrappedDTO
     let displayName: String
-    var showsPosters = true
+    /// Prefetched poster bytes by imdbID — required for ImageRenderer, where
+    /// AsyncImage can't load. In-app it also avoids a reload flash.
+    var posterImages: [String: Data] = [:]
 
     var body: some View {
         VStack(spacing: 18) {
@@ -1267,13 +1215,19 @@ struct WrappedShareCard: View {
                     .foregroundStyle(Theme.textPrimary)
             }
 
-            if showsPosters, !wrapped.posterWall.isEmpty {
+            if !wrapped.posterWall.isEmpty {
                 HStack(spacing: 8) {
                     ForEach(wrapped.posterWall.suffix(4)) { title in
-                        AsyncImage(url: title.posterURL) { image in
-                            image.resizable().scaledToFill()
-                        } placeholder: {
-                            Rectangle().fill(Theme.fill)
+                        Group {
+                            if let data = posterImages[title.imdbID], let image = platformImage(from: data) {
+                                image.resizable().scaledToFill()
+                            } else {
+                                AsyncImage(url: title.posterURL) { image in
+                                    image.resizable().scaledToFill()
+                                } placeholder: {
+                                    Rectangle().fill(Theme.fill)
+                                }
+                            }
                         }
                         .frame(width: 64, height: 94)
                         .clipShape(RoundedRectangle(cornerRadius: 8))

@@ -53,6 +53,9 @@ struct TheatersView: View {
         .navigationDestination(for: CommunityDTO.self) { community in
             CommunityDetailView(community: community)
         }
+        .navigationDestination(for: MovieSummary.self) { movie in
+            MovieDetailView(imdbID: movie.imdbID)
+        }
         .task { if !auth.isGuest { await load() } }
     }
 
@@ -252,6 +255,8 @@ struct CommunityDetailView: View {
     @State private var showingReport = false
 
     @State private var rooms: [CommunityRoomDTO] = []
+    @State private var events: [CommunityEventDTO] = []
+    @State private var showingPlanEvent = false
     @State private var showingCreateRoom = false
     @State private var showingPaywall = false
     @State private var activeRoom: JoinRoomResponse?
@@ -272,6 +277,7 @@ struct CommunityDetailView: View {
                 banner
                 joinButton
                 if current.isMember {
+                    eventsSection
                     roomsSection
                 }
                 section(title: "About") {
@@ -331,6 +337,11 @@ struct CommunityDetailView: View {
         .sheet(isPresented: $showingPaywall) {
             PaywallView(reason: "Audio rooms are a Premium feature.")
         }
+        .sheet(isPresented: $showingPlanEvent) {
+            PlanPremiereSheet { title, imdbID, poster, startsAt in
+                await createEvent(movieTitle: title, imdbID: imdbID, posterURL: poster, startsAt: startsAt)
+            }
+        }
         .fullScreenCover(item: $activeRoom) { room in
             AudioRoomView(
                 communityID: current.id,
@@ -343,6 +354,76 @@ struct CommunityDetailView: View {
         .task {
             await refresh()
             await loadRooms()
+            await loadEvents()
+        }
+    }
+
+    // MARK: - Premiere nights
+
+    private var eventsSection: some View {
+        section(title: "Premiere nights") {
+            VStack(alignment: .leading, spacing: 10) {
+                if events.isEmpty {
+                    Text("Pick a night, pick a movie, and press play together — audio rooms make it a party.")
+                        .font(.caption).foregroundStyle(Theme.textSecondary)
+                } else {
+                    ForEach(events) { event in
+                        PremiereEventRow(
+                            event: event,
+                            onRSVP: { Task { await toggleRSVP(event) } },
+                            onCancel: event.canDelete ? { Task { await cancelEvent(event) } } : nil
+                        )
+                    }
+                }
+                Button { showingPlanEvent = true } label: {
+                    Label("Plan a premiere night", systemImage: "calendar.badge.plus")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity).padding(.vertical, 11)
+                        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .foregroundStyle(Theme.textPrimary)
+                }
+                .buttonStyle(PressableButtonStyle())
+            }
+        }
+    }
+
+    private func loadEvents() async {
+        guard current.isMember else { return }
+        events = (try? await service.listEvents(current.id)) ?? events
+    }
+
+    private func createEvent(movieTitle: String, imdbID: String?, posterURL: String?, startsAt: Date) async {
+        do {
+            let created = try await service.createEvent(
+                current.id, movieTitle: movieTitle, imdbID: imdbID,
+                posterURL: posterURL, startsAt: startsAt
+            )
+            events.append(created)
+            events.sort { $0.startsAt < $1.startsAt }
+            Toasts.shared.show("Premiere night planned — the community can RSVP now.", icon: "calendar.badge.checkmark")
+        } catch {
+            Toasts.shared.showError(error)
+        }
+    }
+
+    private func toggleRSVP(_ event: CommunityEventDTO) async {
+        do {
+            let updated = try await service.toggleRSVP(current.id, eventID: event.id)
+            if let idx = events.firstIndex(where: { $0.id == event.id }) {
+                events[idx] = updated
+            }
+            Haptics.light()
+        } catch {
+            Toasts.shared.showError(error)
+        }
+    }
+
+    private func cancelEvent(_ event: CommunityEventDTO) async {
+        do {
+            try await service.deleteEvent(current.id, eventID: event.id)
+            events.removeAll { $0.id == event.id }
+        } catch {
+            Toasts.shared.showError(error)
         }
     }
 
@@ -484,6 +565,7 @@ struct CommunityDetailView: View {
             current = try await service.acceptGuidelines(current.id)
             Haptics.success()
             await loadRooms()   // the rooms section appears as soon as they're a member
+            await loadEvents()
         } catch {
             Toasts.shared.showError(error)
         }
@@ -1059,5 +1141,255 @@ extension Color {
         let g = min(1, Double((value >> 8) & 0xFF) / 255 * scale)
         let b = min(1, Double(value & 0xFF) / 255 * scale)
         self = Color(red: r, green: g, blue: b)
+    }
+}
+
+// MARK: - Premiere nights (rows + planner)
+
+/// One scheduled community screening: poster, when, who's in, RSVP.
+struct PremiereEventRow: View {
+    let event: CommunityEventDTO
+    let onRSVP: () -> Void
+    var onCancel: (() -> Void)?
+
+    @State private var confirmingCancel = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            poster
+
+            VStack(alignment: .leading, spacing: 3) {
+                if event.isLive {
+                    Label("HAPPENING NOW", systemImage: "dot.radiowaves.left.and.right")
+                        .font(.caption2.weight(.heavy))
+                        .foregroundStyle(Theme.gold)
+                } else {
+                    Text(event.startsAt.formatted(.dateTime.weekday(.wide).month(.abbreviated).day().hour().minute()))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.gold)
+                }
+                Text(event.movieTitle)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(2)
+                Text("\(event.goingCount) going · by \(event.hostName)")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+
+            Spacer()
+
+            Button(action: onRSVP) {
+                Text(event.isGoing ? "Going ✓" : "RSVP")
+                    .font(.caption.weight(.bold))
+                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .background(event.isGoing ? AnyShapeStyle(Theme.fill) : AnyShapeStyle(Theme.accentGradient),
+                                in: Capsule())
+                    .foregroundStyle(event.isGoing ? Theme.textPrimary : Theme.onAccent)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(10)
+        .background(
+            event.isLive ? AnyShapeStyle(Theme.gold.opacity(0.10)) : AnyShapeStyle(Theme.surface),
+            in: RoundedRectangle(cornerRadius: 12)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(event.isLive ? Theme.gold.opacity(0.5) : Theme.divider, lineWidth: 1)
+        )
+        .contextMenu {
+            if onCancel != nil {
+                Button(role: .destructive) { confirmingCancel = true } label: {
+                    Label("Cancel premiere night", systemImage: "calendar.badge.minus")
+                }
+            }
+        }
+        .confirmationDialog("Cancel this premiere night?", isPresented: $confirmingCancel, titleVisibility: .visible) {
+            Button("Cancel it", role: .destructive) { onCancel?() }
+            Button("Keep it", role: .cancel) {}
+        }
+    }
+
+    @ViewBuilder
+    private var poster: some View {
+        let shape = RoundedRectangle(cornerRadius: 8)
+        Group {
+            if let imdbID = event.imdbID {
+                NavigationLink(value: MovieSummary(
+                    title: event.movieTitle, year: nil, imdbID: imdbID, type: nil, poster: event.posterURL
+                )) { posterImage }
+                .buttonStyle(.plain)
+            } else {
+                posterImage
+            }
+        }
+        .frame(width: 44, height: 64)
+        .clipShape(shape)
+    }
+
+    private var posterImage: some View {
+        AsyncImage(url: event.posterAsURL) { image in
+            image.resizable().scaledToFill()
+        } placeholder: {
+            Rectangle().fill(Theme.fill)
+                .overlay(Image(systemName: "film").font(.caption).foregroundStyle(Theme.textTertiary))
+        }
+        .frame(width: 44, height: 64)
+    }
+}
+
+/// Plan a premiere night: search the title, pick the night, done.
+struct PlanPremiereSheet: View {
+    /// (movieTitle, imdbID, posterURL, startsAt)
+    let onCreate: (String, String?, String?, Date) async -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var results: [MovieSummary] = []
+    @State private var selected: MovieSummary?
+    @State private var startsAt = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
+    @State private var isSearching = false
+    @State private var isCreating = false
+
+    private let movies = MovieService()
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.backgroundGradient.ignoresSafeArea()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if let selected {
+                            selectedCard(selected)
+                        } else {
+                            searchSection
+                        }
+
+                        if selected != nil {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("When").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
+                                DatePicker("Starts", selection: $startsAt, in: Date()...,
+                                           displayedComponents: [.date, .hourAndMinute])
+                                    .datePickerStyle(.graphical)
+                                    .tint(Theme.gold)
+                                    .padding(10)
+                                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
+                            }
+
+                            Button {
+                                Task { await create() }
+                            } label: {
+                                Group {
+                                    if isCreating { ProgressView().tint(Theme.onAccent) }
+                                    else { Text("Schedule premiere night").font(.headline) }
+                                }
+                                .frame(maxWidth: .infinity).padding(.vertical, 14)
+                                .background(Theme.accentGradient, in: RoundedRectangle(cornerRadius: 12))
+                                .foregroundStyle(Theme.onAccent)
+                            }
+                            .buttonStyle(PressableButtonStyle())
+                            .disabled(isCreating)
+                        }
+                    }
+                    .padding()
+                }
+            }
+            .navigationTitle("Premiere Night")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }.foregroundStyle(Theme.textSecondary)
+                }
+            }
+        }
+    }
+
+    private var searchSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("What are you premiering?")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Theme.textSecondary)
+                TextField("", text: $query,
+                          prompt: Text("Search movies & shows").foregroundColor(.gray))
+                    .foregroundStyle(Theme.textPrimary)
+                    .onSubmit { Task { await search() } }
+                if isSearching { ProgressView().tint(Theme.textSecondary).scaleEffect(0.8) }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12))
+
+            ForEach(results) { movie in
+                Button { selected = movie } label: {
+                    HStack(spacing: 10) {
+                        AsyncImage(url: movie.posterURL) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: { Rectangle().fill(Theme.fill) }
+                        .frame(width: 36, height: 52)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(movie.title).font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.textPrimary).lineLimit(1)
+                            if let year = movie.year {
+                                Text(year).font(.caption).foregroundStyle(Theme.textSecondary)
+                            }
+                        }
+                        Spacer()
+                    }
+                    .flatListRow(inset: 46)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func selectedCard(_ movie: MovieSummary) -> some View {
+        HStack(spacing: 12) {
+            AsyncImage(url: movie.posterURL) { image in
+                image.resizable().scaledToFill()
+            } placeholder: { Rectangle().fill(Theme.fill) }
+            .frame(width: 56, height: 82)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(movie.title).font(.headline).foregroundStyle(Theme.textPrimary).lineLimit(2)
+                if let year = movie.year {
+                    Text(year).font(.caption).foregroundStyle(Theme.textSecondary)
+                }
+            }
+            Spacer()
+            Button {
+                selected = nil
+            } label: {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.textSecondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(12)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.gold.opacity(0.35), lineWidth: 1))
+    }
+
+    private func search() async {
+        let text = query.trimmingCharacters(in: .whitespaces)
+        guard text.count >= 2 else { return }
+        isSearching = true
+        defer { isSearching = false }
+        do {
+            let response = try await movies.search(query: text)
+            results = Array((response.search ?? []).prefix(8))
+        } catch {
+            Toasts.shared.showError(error)
+        }
+    }
+
+    private func create() async {
+        guard let selected else { return }
+        isCreating = true
+        defer { isCreating = false }
+        await onCreate(selected.title, selected.imdbID, selected.poster, startsAt)
+        dismiss()
     }
 }

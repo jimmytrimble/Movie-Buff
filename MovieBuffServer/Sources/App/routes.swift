@@ -21,6 +21,7 @@ func routes(_ app: Application) throws {
     try app.register(collection: CommunityController())
     try app.register(collection: CommunityRoomController())
     try app.register(collection: TasteController())
+    try app.register(collection: CommunityEventController())
 }
 
 struct HealthResponse: Content {

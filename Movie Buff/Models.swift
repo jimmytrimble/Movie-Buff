@@ -351,6 +351,14 @@ struct CommentDTO: Codable, Identifiable, Hashable {
     let isLiked: Bool
     let isMine: Bool
     let isSpoiler: Bool
+    /// Series episode tag — the comment discusses up to this point.
+    var season: Int?
+    var episode: Int?
+
+    var episodeLabel: String? {
+        guard let season, let episode else { return nil }
+        return "S\(season) · E\(episode)"
+    }
 }
 
 struct CommentPage: Codable {
@@ -362,6 +370,26 @@ struct CreateCommentRequest: Codable {
     let content: String
     let parentID: UUID?
     let isSpoiler: Bool?
+    let season: Int?
+    let episode: Int?
+}
+
+/// The caller's watch position in a series; both nil = not set.
+struct WatchProgressDTO: Codable, Hashable {
+    let season: Int?
+    let episode: Int?
+
+    var label: String? {
+        guard let season, let episode else { return nil }
+        return "S\(season) · E\(episode)"
+    }
+
+    /// Whether a comment tagged (season, episode) is still ahead of this progress.
+    func isBehind(season commentSeason: Int, episode commentEpisode: Int) -> Bool {
+        guard let season, let episode else { return true }   // no progress set → gate everything tagged
+        if commentSeason != season { return commentSeason > season }
+        return commentEpisode > episode
+    }
 }
 
 struct LikeResult: Codable {
@@ -618,8 +646,11 @@ struct MovieDetail: Codable, Identifiable, Hashable {
     let streaming: [StreamingSource]?
     let genres: [String]?
     let trailerYouTubeKey: String?
+    /// "movie" | "series" — enables series-only features like episode gating.
+    var type: String?
 
     var id: String { imdbID }
+    var isSeries: Bool { type?.lowercased() == "series" }
 
     enum CodingKeys: String, CodingKey {
         case title = "Title"
@@ -638,6 +669,7 @@ struct MovieDetail: Codable, Identifiable, Hashable {
         case streaming
         case genres
         case trailerYouTubeKey
+        case type
     }
 
     var posterURL: URL? {
@@ -743,6 +775,33 @@ struct UpdateProfileInfoRequest: Codable {
     let savedVisibility: String?
     let commentsVisibility: String?
     let ratingsVisibility: String?
+}
+
+// MARK: - Premiere Nights
+
+struct CommunityEventDTO: Codable, Identifiable, Hashable {
+    let id: UUID
+    let movieTitle: String
+    let imdbID: String?
+    let posterURL: String?
+    let startsAt: Date
+    let hostName: String
+    let goingCount: Int
+    let isGoing: Bool
+    let isLive: Bool
+    let canDelete: Bool
+
+    var posterAsURL: URL? {
+        guard let posterURL, posterURL != "N/A" else { return nil }
+        return URL(string: posterURL)
+    }
+}
+
+struct CreateCommunityEventRequest: Codable {
+    let movieTitle: String
+    let imdbID: String?
+    let posterURL: String?
+    let startsAt: Date
 }
 
 // MARK: - Taste match & Wrapped

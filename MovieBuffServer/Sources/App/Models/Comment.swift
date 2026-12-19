@@ -10,6 +10,10 @@ final class Comment: Model, @unchecked Sendable {
     @OptionalParent(key: "parent_id") var parent: Comment?
     @Field(key: "content") var content: String
     @Field(key: "is_spoiler") var isSpoiler: Bool
+    /// For series: the season/episode this comment discusses. Readers whose watch
+    /// progress is behind this point see the comment gated.
+    @OptionalField(key: "season") var season: Int?
+    @OptionalField(key: "episode") var episode: Int?
     @Timestamp(key: "created_at", on: .create) var createdAt: Date?
     @Timestamp(key: "updated_at", on: .update) var updatedAt: Date?
 
@@ -20,12 +24,16 @@ final class Comment: Model, @unchecked Sendable {
         userID: User.IDValue,
         content: String,
         parentID: Comment.IDValue? = nil,
-        isSpoiler: Bool = false
+        isSpoiler: Bool = false,
+        season: Int? = nil,
+        episode: Int? = nil
     ) {
         self.imdbID = imdbID
         self.$user.id = userID
         self.content = content
         self.$parent.id = parentID
         self.isSpoiler = isSpoiler
+        self.season = season
+        self.episode = episode
     }
 }

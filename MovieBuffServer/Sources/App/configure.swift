@@ -43,6 +43,9 @@ public func configure(_ app: Application) async throws {
     app.migrations.add(AddCommunityRoomBannedUsers())
     app.migrations.add(AddUserServices())
     app.migrations.add(AddWatchPartySharedServices())
+    app.migrations.add(CreateWatchProgress())
+    app.migrations.add(AddCommentEpisodeTag())
+    app.migrations.add(CreateCommunityEvent())
     app.migrations.add(SeedOfficialCommunities())
 
     // Always run pending migrations at boot. Fluent tracks which ones have already run,

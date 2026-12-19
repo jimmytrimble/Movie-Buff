@@ -20,7 +20,6 @@ struct WatchPartyTabView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     hero
-                    startButton
 
                     if !notifications.watchParties.isEmpty, let uid = auth.user?.id {
                         VStack(alignment: .leading, spacing: 0) {
@@ -74,52 +73,173 @@ struct WatchPartyTabView: View {
         SectionHeader("Your Parties", count: count)
     }
 
-    private var hero: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("WATCH TOGETHER")
-                .font(.caption2.weight(.heavy))
-                .tracking(2)
-                .foregroundStyle(Theme.gold)
-            Text("Pick something, together")
-                .font(.system(.title2, design: .default).weight(.black))
-                .foregroundStyle(Theme.textPrimary)
-            Text("Start a session, invite up to 8 friends, and swipe until you all land on the same movie.")
-                .font(.footnote)
-                .foregroundStyle(Theme.textSecondary)
+    /// Posters pulled from the user's current party decks — gives the marquee real
+    /// artwork instead of stock iconography.
+    private var marqueePosters: [URL] {
+        var seen = Set<String>()
+        var urls: [URL] = []
+        for party in notifications.watchParties {
+            for entry in party.deck where seen.insert(entry.imdbID).inserted {
+                if let url = entry.posterURL { urls.append(url) }
+                if urls.count >= 5 { return urls }
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        return urls
     }
 
-    private var startButton: some View {
-        Button { showingBuilder = true } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "sparkles.tv.fill")
-                Text("Start a Watch Party")
-            }
-            .font(.headline)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 15)
-            .background(Theme.accentGradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .foregroundStyle(Theme.onAccent)
-        }
-        .buttonStyle(PressableButtonStyle())
+    private var hero: some View {
+        PartyMarqueeCard(posterURLs: marqueePosters) { showingBuilder = true }
     }
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "film.stack")
-                .font(.system(size: 52))
-                .foregroundStyle(Theme.textTertiary)
-            Text("No active parties")
-                .font(.subheadline.weight(.semibold))
+        PartyHowItWorks()
+            .padding(.top, 12)
+    }
+}
+
+// MARK: - Marquee hero
+
+/// The tab's cinematic header: drifting posters (or a sparkle marquee when there
+/// are none yet) behind the headline, with the start CTA built in.
+private struct PartyMarqueeCard: View {
+    let posterURLs: [URL]
+    let onStart: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var drift = false
+    @State private var glow = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ZStack(alignment: .bottomLeading) {
+                backdrop
+                    .frame(height: 148)
+                    .clipShape(RoundedRectangle(cornerRadius: 18))
+                LinearGradient(colors: [.clear, .black.opacity(0.72)],
+                               startPoint: .top, endPoint: .bottom)
+                    .clipShape(RoundedRectangle(cornerRadius: 18))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("TONIGHT'S PICK, TOGETHER")
+                        .font(.caption2.weight(.heavy)).tracking(2)
+                        .foregroundStyle(Theme.gold)
+                    Text("Swipe. Match. Watch.")
+                        .font(.system(.title2, design: .rounded).weight(.black))
+                        .foregroundStyle(.white)
+                }
+                .padding(14)
+            }
+
+            Text("Invite up to 8 friends and swipe until you all land on the same movie — even filtered to what everyone can stream.")
+                .font(.footnote)
                 .foregroundStyle(Theme.textSecondary)
-            Text("Start one above, or accept an invite from a friend.")
-                .font(.caption)
-                .foregroundStyle(Theme.textSecondary)
-                .multilineTextAlignment(.center)
+
+            Button(action: onStart) {
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkles.tv.fill")
+                        .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+                    Text("Start a Watch Party")
+                }
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 15)
+                .background(Theme.accentGradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .foregroundStyle(Theme.onAccent)
+                .shadow(color: Theme.gold.opacity(glow ? 0.45 : 0.15), radius: glow ? 16 : 6, y: 4)
+            }
+            .buttonStyle(PressableButtonStyle())
         }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 50)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true)) { glow = true }
+            withAnimation(.easeInOut(duration: 5).repeatForever(autoreverses: true)) { drift = true }
+        }
+    }
+
+    @ViewBuilder
+    private var backdrop: some View {
+        if posterURLs.isEmpty {
+            // No decks yet — a dark stage with floating gold accents.
+            ZStack {
+                LinearGradient(colors: [Color(red: 0.14, green: 0.10, blue: 0.02),
+                                        Color(red: 0.05, green: 0.04, blue: 0.01)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                ForEach(0..<5, id: \.self) { i in
+                    Image(systemName: i.isMultiple(of: 2) ? "popcorn.fill" : "sparkles")
+                        .font(.system(size: [34, 22, 28, 18, 24][i]))
+                        .foregroundStyle(Theme.gold.opacity(0.22))
+                        .offset(x: [-120, -40, 30, 95, 140][i],
+                                y: [-28, 34, -42, 20, -10][i] + (drift ? [6, -8, 5, -6, 8][i] : 0))
+                }
+            }
+        } else {
+            // Tilted poster marquee from the user's own party decks.
+            GeometryReader { geo in
+                HStack(spacing: 10) {
+                    ForEach(Array(posterURLs.enumerated()), id: \.offset) { i, url in
+                        AsyncImage(url: url) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            Rectangle().fill(Theme.fill)
+                        }
+                        .frame(width: 86, height: 128)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .rotationEffect(.degrees(i.isMultiple(of: 2) ? -4 : 4))
+                        .offset(y: (i.isMultiple(of: 2) ? 8 : -6) + (drift ? (i.isMultiple(of: 2) ? -4 : 4) : 0))
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+                .background(Color.black)
+            }
+        }
+    }
+}
+
+// MARK: - Empty state ("how it works")
+
+/// Replaces the flat "no parties" text with a three-beat explainer that sells the flow.
+private struct PartyHowItWorks: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+
+    private let steps: [(icon: String, title: String, detail: String)] = [
+        ("person.2.badge.plus", "Rally the group", "Pick friends and a deck — your saved lists, a genre, or only what you all can stream."),
+        ("hand.draw.fill", "Everyone swipes", "Right on what sounds good tonight, left on what doesn't."),
+        ("party.popper.fill", "First unanimous pick wins", "The moment you all agree, it's movie time — with SharePlay one tap away."),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("How it works")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(Theme.textPrimary)
+            ForEach(Array(steps.enumerated()), id: \.offset) { i, step in
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: step.icon)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Theme.gold)
+                        .frame(width: 38, height: 38)
+                        .background(Theme.gold.opacity(0.12), in: Circle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(step.title)
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(Theme.textPrimary)
+                        Text(step.detail)
+                            .font(.caption)
+                            .foregroundStyle(Theme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(12)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
+                .opacity(shown ? 1 : 0)
+                .offset(y: shown ? 0 : 16)
+                .animation(
+                    reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.8).delay(Double(i) * 0.12),
+                    value: shown
+                )
+            }
+        }
+        .onAppear { shown = true }
     }
 }
 
@@ -1207,9 +1327,43 @@ struct WatchPartyInviteRow: View {
 
             Spacer()
 
+            deckFan
+
             Text(callToAction).goldCapsule(horizontal: 14, vertical: 7)
         }
         .flatListRow()
+    }
+
+    /// A tiny fan of the deck's posters — the match's poster alone once matched.
+    @ViewBuilder
+    private var deckFan: some View {
+        let entries: [WatchPartyDeckEntry] = {
+            if let matchedID = party.matchedImdbID,
+               let match = party.deck.first(where: { $0.imdbID == matchedID }) {
+                return [match]
+            }
+            return Array(party.deck.prefix(3))
+        }()
+        if !entries.isEmpty {
+            HStack(spacing: -10) {
+                ForEach(Array(entries.enumerated()), id: \.element.id) { i, entry in
+                    AsyncImage(url: entry.posterURL) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Rectangle().fill(Theme.fill)
+                    }
+                    .frame(width: 26, height: 38)
+                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5)
+                            .stroke(party.statusEnum == .matched ? Theme.gold : Theme.surface, lineWidth: 1.5)
+                    )
+                    .rotationEffect(.degrees(entries.count > 1 ? Double(i - 1) * 6 : 0))
+                    .zIndex(Double(i))
+                }
+            }
+            .padding(.trailing, 2)
+        }
     }
 
     /// Overlapping initial bubbles for the other members, with a people-count

@@ -15,6 +15,66 @@ struct CommentController: RouteCollection {
         movieComments.post(":commentID", "like", use: toggleLike)
         movieComments.post(":commentID", "report", use: report)
         movieComments.get(":commentID", "replies", use: listReplies)
+
+        // Watch progress for series — powers spoiler-safe episode gating.
+        let progress = premium.grouped("movies", ":imdbID", "progress")
+        progress.get(use: getProgress)
+        progress.put(use: setProgress)
+        progress.delete(use: clearProgress)
+    }
+
+    // MARK: - Watch progress
+
+    @Sendable
+    func getProgress(req: Request) async throws -> WatchProgressDTO {
+        let user = try req.auth.require(User.self)
+        guard let imdbID = req.parameters.get("imdbID"), !imdbID.isEmpty else {
+            throw Abort(.badRequest, reason: "Missing imdbID")
+        }
+        let row = try await WatchProgress.query(on: req.db)
+            .filter(\.$user.$id == user.requireID())
+            .filter(\.$imdbID == imdbID)
+            .first()
+        return WatchProgressDTO(season: row?.season, episode: row?.episode)
+    }
+
+    @Sendable
+    func setProgress(req: Request) async throws -> WatchProgressDTO {
+        let user = try req.auth.require(User.self)
+        let userID = try user.requireID()
+        guard let imdbID = req.parameters.get("imdbID"), !imdbID.isEmpty else {
+            throw Abort(.badRequest, reason: "Missing imdbID")
+        }
+        let body = try req.content.decode(WatchProgressDTO.self)
+        guard let season = body.season, let episode = body.episode,
+              (1...100).contains(season), (1...1000).contains(episode) else {
+            throw Abort(.badRequest, reason: "Progress needs a season and an episode.")
+        }
+        if let existing = try await WatchProgress.query(on: req.db)
+            .filter(\.$user.$id == userID)
+            .filter(\.$imdbID == imdbID)
+            .first() {
+            existing.season = season
+            existing.episode = episode
+            try await existing.save(on: req.db)
+        } else {
+            try await WatchProgress(userID: userID, imdbID: imdbID, season: season, episode: episode)
+                .save(on: req.db)
+        }
+        return WatchProgressDTO(season: season, episode: episode)
+    }
+
+    @Sendable
+    func clearProgress(req: Request) async throws -> HTTPStatus {
+        let user = try req.auth.require(User.self)
+        guard let imdbID = req.parameters.get("imdbID"), !imdbID.isEmpty else {
+            throw Abort(.badRequest, reason: "Missing imdbID")
+        }
+        try await WatchProgress.query(on: req.db)
+            .filter(\.$user.$id == user.requireID())
+            .filter(\.$imdbID == imdbID)
+            .delete()
+        return .noContent
     }
 
     // MARK: - List (top-level, paginated)
@@ -96,12 +156,23 @@ struct CommentController: RouteCollection {
             effectiveParentID = parent.$parent.id ?? parentID
         }
 
+        // Episode tags come in pairs and within sane bounds; otherwise drop them.
+        var season: Int? = nil
+        var episode: Int? = nil
+        if let s = body.season, let e = body.episode,
+           (1...100).contains(s), (1...1000).contains(e) {
+            season = s
+            episode = e
+        }
+
         let comment = Comment(
             imdbID: imdbID,
             userID: userID,
             content: text,
             parentID: effectiveParentID,
-            isSpoiler: body.isSpoiler ?? false
+            isSpoiler: body.isSpoiler ?? false,
+            season: season,
+            episode: episode
         )
         try await comment.save(on: req.db)
 
@@ -115,7 +186,9 @@ struct CommentController: RouteCollection {
             likeCount: 0,
             isLiked: false,
             isMine: true,
-            isSpoiler: comment.isSpoiler
+            isSpoiler: comment.isSpoiler,
+            season: season,
+            episode: episode
         )
     }
 
@@ -255,7 +328,9 @@ struct CommentController: RouteCollection {
                 likeCount: likeCounts[cid, default: 0],
                 isLiked: myLikes.contains(cid),
                 isMine: c.$user.id == currentUserID,
-                isSpoiler: c.isSpoiler
+                isSpoiler: c.isSpoiler,
+                season: c.season,
+                episode: c.episode
             )
         }
     }

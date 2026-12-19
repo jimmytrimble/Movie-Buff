@@ -86,3 +86,41 @@ struct JoinRoomResponse: Content {
     let canModerate: Bool
     let hostID: UUID
 }
+
+// MARK: - Premiere Nights
+
+struct CommunityEventDTO: Content {
+    let id: UUID
+    let movieTitle: String
+    let imdbID: String?
+    let posterURL: String?
+    let startsAt: Date
+    let hostName: String
+    let goingCount: Int
+    let isGoing: Bool
+    /// Within the live window (start → +4h) right now.
+    let isLive: Bool
+    /// Caller may cancel it (planner or community moderator).
+    let canDelete: Bool
+
+    init(_ event: CommunityEvent, callerID: UUID, canModerate: Bool) throws {
+        self.id = try event.requireID()
+        self.movieTitle = event.movieTitle
+        self.imdbID = event.imdbID
+        self.posterURL = event.posterURL
+        self.startsAt = event.startsAt
+        self.hostName = event.creator.displayName
+        self.goingCount = event.rsvps.count
+        self.isGoing = event.rsvps.contains { $0.$user.id == callerID }
+        let now = Date()
+        self.isLive = event.startsAt <= now && now < event.startsAt.addingTimeInterval(CommunityEvent.liveWindow)
+        self.canDelete = event.$creator.id == callerID || canModerate
+    }
+}
+
+struct CreateCommunityEventRequest: Content {
+    let movieTitle: String
+    let imdbID: String?
+    let posterURL: String?
+    let startsAt: Date
+}

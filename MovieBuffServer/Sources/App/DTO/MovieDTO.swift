@@ -43,6 +43,8 @@ struct OMDBMovieDetail: Content {
     let awards: String?
     let poster: String?
     let imdbRating: String?
+    /// "movie" | "series" | "episode" — drives series-only features (episode gating).
+    let type: String?
 
     enum CodingKeys: String, CodingKey {
         case imdbID
@@ -61,6 +63,7 @@ struct OMDBMovieDetail: Content {
         case awards = "Awards"
         case poster = "Poster"
         case imdbRating
+        case type = "Type"
     }
 }
 
@@ -110,6 +113,7 @@ struct MovieDetailResponse: Content {
     let awards: String?
     let poster: String?
     let imdbRating: String?
+    let type: String?
     let streaming: [StreamingOption]
     let genres: [String]
     let trailerYouTubeKey: String?
@@ -131,6 +135,7 @@ struct MovieDetailResponse: Content {
         case awards      = "Awards"
         case poster      = "Poster"
         case imdbRating
+        case type
         case streaming
         case genres
         case trailerYouTubeKey
@@ -158,6 +163,7 @@ struct MovieDetailResponse: Content {
         self.awards = omdb.awards
         self.poster = omdb.poster
         self.imdbRating = omdb.imdbRating
+        self.type = omdb.type
         self.streaming = streaming
         self.genres = genres
         self.trailerYouTubeKey = trailerYouTubeKey

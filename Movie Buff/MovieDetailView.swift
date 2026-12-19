@@ -75,7 +75,7 @@ struct MovieDetailView: View {
         }
         .sheet(isPresented: $showingReviews) {
             if let detail {
-                CommentsView(imdbID: detail.imdbID, movieTitle: detail.title)
+                CommentsView(imdbID: detail.imdbID, movieTitle: detail.title, isSeries: detail.isSeries)
                     #if os(iOS)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)

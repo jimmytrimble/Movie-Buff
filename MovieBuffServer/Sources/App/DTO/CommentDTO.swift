@@ -11,6 +11,9 @@ struct CommentDTO: Content {
     let isLiked: Bool
     let isMine: Bool
     let isSpoiler: Bool
+    /// Series episode tag ("discusses up to SxEy"); nil for untagged/movie comments.
+    let season: Int?
+    let episode: Int?
 }
 
 struct CommentPage: Content {
@@ -22,6 +25,16 @@ struct CreateCommentRequest: Content {
     let content: String
     let parentID: UUID?
     let isSpoiler: Bool?
+    /// Optional series episode tag (both required together).
+    let season: Int?
+    let episode: Int?
+}
+
+/// GET/PUT /movies/:imdbID/progress — the caller's watch position in a series.
+/// Both nil means "no progress set".
+struct WatchProgressDTO: Content {
+    let season: Int?
+    let episode: Int?
 }
 
 extension CreateCommentRequest: Validatable {

@@ -632,13 +632,35 @@ struct CommentService {
         )
     }
 
-    func post(imdbID: String, content: String, parentID: UUID? = nil, isSpoiler: Bool = false) async throws -> CommentDTO {
+    func post(imdbID: String, content: String, parentID: UUID? = nil, isSpoiler: Bool = false,
+              season: Int? = nil, episode: Int? = nil) async throws -> CommentDTO {
         try await client.request(
             path: "/movies/\(imdbID)/comments",
             method: "POST",
-            body: CreateCommentRequest(content: content, parentID: parentID, isSpoiler: isSpoiler),
+            body: CreateCommentRequest(content: content, parentID: parentID, isSpoiler: isSpoiler,
+                                       season: season, episode: episode),
             authorized: true
         )
+    }
+
+    // MARK: Watch progress (series episode gating)
+
+    func progress(imdbID: String) async throws -> WatchProgressDTO {
+        try await client.request(path: "/movies/\(imdbID)/progress", authorized: true)
+    }
+
+    func setProgress(imdbID: String, season: Int, episode: Int) async throws -> WatchProgressDTO {
+        try await client.request(
+            path: "/movies/\(imdbID)/progress",
+            method: "PUT",
+            body: WatchProgressDTO(season: season, episode: episode),
+            authorized: true
+        )
+    }
+
+    func clearProgress(imdbID: String) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/movies/\(imdbID)/progress", method: "DELETE", authorized: true)
     }
 
     func delete(imdbID: String, commentID: UUID) async throws {
@@ -888,6 +910,42 @@ final class CommunityService {
         let _: EmptyResponse = try await client.request(
             path: "/communities/\(communityID.uuidString)/rooms/\(roomID.uuidString)/participants/\(userID.uuidString)/\(action.rawValue)",
             method: "POST",
+            authorized: true
+        )
+    }
+
+    // MARK: Premiere Nights
+
+    func listEvents(_ communityID: UUID) async throws -> [CommunityEventDTO] {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/events",
+            authorized: true
+        )
+    }
+
+    func createEvent(_ communityID: UUID, movieTitle: String, imdbID: String?,
+                     posterURL: String?, startsAt: Date) async throws -> CommunityEventDTO {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/events",
+            method: "POST",
+            body: CreateCommunityEventRequest(movieTitle: movieTitle, imdbID: imdbID,
+                                              posterURL: posterURL, startsAt: startsAt),
+            authorized: true
+        )
+    }
+
+    func toggleRSVP(_ communityID: UUID, eventID: UUID) async throws -> CommunityEventDTO {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/events/\(eventID.uuidString)/rsvp",
+            method: "POST",
+            authorized: true
+        )
+    }
+
+    func deleteEvent(_ communityID: UUID, eventID: UUID) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/communities/\(communityID.uuidString)/events/\(eventID.uuidString)",
+            method: "DELETE",
             authorized: true
         )
     }
