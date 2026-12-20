@@ -57,3 +57,17 @@ struct SharedListItemDTO: Content {
     let addedByName: String
     let createdAt: Date?
 }
+
+/// The full state of the shared list between the caller and a friend:
+/// "none" (never started), "pending" (invite awaiting the other's approval),
+/// or "accepted" (live — items populated).
+struct SharedListStateDTO: Content {
+    let status: String
+    /// For "pending": whether the caller sent the invite (vs. needs to respond).
+    let requestedByMe: Bool
+    let items: [SharedListItemDTO]
+}
+
+struct RespondSharedListRequest: Content {
+    let accept: Bool
+}

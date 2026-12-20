@@ -427,9 +427,28 @@ struct FriendService {
 
     // MARK: Shared watchlist ("Our List")
 
-    func sharedList(with userID: UUID) async throws -> [SharedListItemDTO] {
+    func sharedList(with userID: UUID) async throws -> SharedListStateDTO {
         try await client.request(
             path: "/friends/users/\(userID.uuidString)/shared-list",
+            authorized: true
+        )
+    }
+
+    /// Invite this friend to start a shared list (idempotent).
+    func requestSharedList(with userID: UUID) async throws -> SharedListStateDTO {
+        try await client.request(
+            path: "/friends/users/\(userID.uuidString)/shared-list/request",
+            method: "POST",
+            authorized: true
+        )
+    }
+
+    /// Accept or decline a friend's shared-list invite.
+    func respondSharedList(with userID: UUID, accept: Bool) async throws -> SharedListStateDTO {
+        try await client.request(
+            path: "/friends/users/\(userID.uuidString)/shared-list/respond",
+            method: "POST",
+            body: RespondSharedListRequest(accept: accept),
             authorized: true
         )
     }

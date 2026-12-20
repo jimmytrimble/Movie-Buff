@@ -1150,6 +1150,8 @@ private struct AppNotificationRow: View {
         case "community_report": return "flag.fill"
         case "proposal_review":  return "doc.text.magnifyingglass"
         case "proposal_decision": return "checkmark.seal.fill"
+        case "shared_list_request": return "rectangle.stack.badge.person.crop"
+        case "shared_list_accepted": return "rectangle.stack.fill.badge.person.crop"
         default: return "bell.fill"
         }
     }

@@ -288,6 +288,18 @@ nonisolated struct SharedListItemDTO: Codable, Identifiable, Hashable {
     let createdAt: Date?
 }
 
+/// Shared-list state with a friend: "none" | "pending" | "accepted".
+/// Items are only populated once accepted.
+nonisolated struct SharedListStateDTO: Codable, Hashable {
+    let status: String
+    let requestedByMe: Bool
+    let items: [SharedListItemDTO]
+}
+
+nonisolated struct RespondSharedListRequest: Codable {
+    let accept: Bool
+}
+
 nonisolated struct UnreadCountResponse: Codable {
     let count: Int
 }

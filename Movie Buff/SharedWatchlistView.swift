@@ -15,7 +15,10 @@ struct SharedWatchlistView: View {
     @Environment(AuthStore.self) private var auth
 
     @State private var items: [SharedListItemDTO] = []
+    @State private var listStatus = "none"      // "none" | "pending" | "accepted"
+    @State private var requestedByMe = false
     @State private var isLoading = true
+    @State private var isWorking = false
     @State private var showingAdd = false
 
     private let friendService = FriendService()
@@ -26,10 +29,12 @@ struct SharedWatchlistView: View {
             Group {
                 if isLoading {
                     ScrollView { ListRowSkeleton(rows: 6).padding() }
-                } else if items.isEmpty {
-                    emptyState
+                } else if listStatus == "accepted" {
+                    if items.isEmpty { emptyState } else { list }
+                } else if listStatus == "pending" {
+                    if requestedByMe { waitingState } else { inviteReceivedState }
                 } else {
-                    list
+                    startState
                 }
             }
         }
@@ -40,11 +45,14 @@ struct SharedWatchlistView: View {
         .toolbarBackground(Theme.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showingAdd = true
-                } label: {
-                    Image(systemName: "plus.circle.fill").foregroundStyle(Theme.gold)
+            // Adding only makes sense once both sides have agreed to the list.
+            if listStatus == "accepted" {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showingAdd = true
+                    } label: {
+                        Image(systemName: "plus.circle.fill").foregroundStyle(Theme.gold)
+                    }
                 }
             }
         }
@@ -58,6 +66,105 @@ struct SharedWatchlistView: View {
         }
         .task { await load() }
         .refreshable { await load() }
+    }
+
+    // MARK: Invite flow states
+
+    /// No list yet — offer to send an invite. Nothing exists until the friend accepts.
+    private var startState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "rectangle.stack.badge.person.crop")
+                .font(.system(size: 52)).foregroundStyle(Theme.gold)
+            Text("Start a shared list with \(friendName)?")
+                .font(.headline).foregroundStyle(Theme.textPrimary)
+                .multilineTextAlignment(.center)
+            Text("\(friendName) gets a request first — the list only starts once they accept, so nobody ends up with lists they didn't ask for.")
+                .font(.footnote).foregroundStyle(Theme.textSecondary)
+                .multilineTextAlignment(.center).padding(.horizontal, 36)
+            Button {
+                Task { await sendInvite() }
+            } label: {
+                Group {
+                    if isWorking {
+                        ProgressView().tint(Theme.onAccent)
+                    } else {
+                        Label("Send Invite", systemImage: "paperplane.fill")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                }
+                .padding(.horizontal, 20).padding(.vertical, 11)
+                .background(Theme.accentGradient, in: Capsule())
+                .foregroundStyle(Theme.onAccent)
+            }
+            .buttonStyle(.plain)
+            .disabled(isWorking)
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 80)
+    }
+
+    /// Invite sent — waiting on the friend.
+    private var waitingState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "paperplane.circle.fill")
+                .font(.system(size: 52)).foregroundStyle(Theme.gold)
+                .symbolRenderingMode(.hierarchical)
+            Text("Invite sent")
+                .font(.headline).foregroundStyle(Theme.textPrimary)
+            Text("\(friendName) got a notification about your shared list. As soon as they accept, you can both start adding movies here.")
+                .font(.footnote).foregroundStyle(Theme.textSecondary)
+                .multilineTextAlignment(.center).padding(.horizontal, 36)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 80)
+    }
+
+    /// The friend asked — accept or pass.
+    private var inviteReceivedState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "envelope.open.fill")
+                .font(.system(size: 52)).foregroundStyle(Theme.gold)
+                .symbolRenderingMode(.hierarchical)
+            Text("\(friendName) wants to start a shared list")
+                .font(.headline).foregroundStyle(Theme.textPrimary)
+                .multilineTextAlignment(.center)
+            Text("A watchlist you both add to — they get a nudge when you add something, and you when they do.")
+                .font(.footnote).foregroundStyle(Theme.textSecondary)
+                .multilineTextAlignment(.center).padding(.horizontal, 36)
+            HStack(spacing: 12) {
+                Button {
+                    Task { await respond(accept: false) }
+                } label: {
+                    Text("No Thanks")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 18).padding(.vertical, 11)
+                        .background(Theme.surface, in: Capsule())
+                        .foregroundStyle(Theme.textPrimary)
+                }
+                .buttonStyle(.plain)
+                Button {
+                    Task { await respond(accept: true) }
+                } label: {
+                    Group {
+                        if isWorking {
+                            ProgressView().tint(Theme.onAccent)
+                        } else {
+                            Label("Accept", systemImage: "checkmark")
+                                .font(.subheadline.weight(.bold))
+                        }
+                    }
+                    .padding(.horizontal, 22).padding(.vertical, 11)
+                    .background(Theme.accentGradient, in: Capsule())
+                    .foregroundStyle(Theme.onAccent)
+                }
+                .buttonStyle(.plain)
+            }
+            .disabled(isWorking)
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 80)
     }
 
     private var emptyState: some View {
@@ -142,11 +249,43 @@ struct SharedWatchlistView: View {
 
     private func load() async {
         do {
-            items = try await friendService.sharedList(with: friendID)
+            apply(try await friendService.sharedList(with: friendID))
         } catch {
             Toasts.shared.showError(error)
         }
         isLoading = false
+    }
+
+    private func apply(_ state: SharedListStateDTO) {
+        listStatus = state.status
+        requestedByMe = state.requestedByMe
+        items = state.items
+    }
+
+    private func sendInvite() async {
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            apply(try await friendService.requestSharedList(with: friendID))
+            Haptics.light()
+            Toasts.shared.show("Invite sent to \(friendName).", icon: "paperplane")
+        } catch {
+            Toasts.shared.showError(error)
+        }
+    }
+
+    private func respond(accept: Bool) async {
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            apply(try await friendService.respondSharedList(with: friendID, accept: accept))
+            if accept {
+                Haptics.success()
+                Toasts.shared.show("You and \(friendName) now share a list 🎬", icon: "rectangle.stack.badge.person.crop")
+            }
+        } catch {
+            Toasts.shared.showError(error)
+        }
     }
 
     private func add(_ movie: MovieSummary) async {

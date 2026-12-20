@@ -337,6 +337,39 @@ enum DemoProfileSeeder {
                 try await friendship.save(on: app.db)
                 app.logger.info("Demo user auto-accepted friend request \(friendship.id?.uuidString ?? "?")")
             }
+
+            // Also accept shared-list invites where the demo user is the one
+            // being asked (the pair member who didn't send the request).
+            let demoIDSet = Set(demoIDs)
+            let pendingLists = try await SharedList.query(on: app.db)
+                .filter(\.$status == SharedList.Status.pending.rawValue)
+                .group(.or) { or in
+                    or.filter(\.$userA.$id ~~ demoIDs)
+                    or.filter(\.$userB.$id ~~ demoIDs)
+                }
+                .all()
+            for list in pendingLists {
+                let invited = list.$requestedBy.id == list.$userA.id ? list.$userB.id : list.$userA.id
+                guard demoIDSet.contains(invited) else { continue }
+                list.status = SharedList.Status.accepted.rawValue
+                try await list.save(on: app.db)
+                // Persistent heads-up for the requester (no Request context here,
+                // so push is skipped — the inbox notification is what matters).
+                if let demoUser = try? await User.find(invited, on: app.db) {
+                    let label: String = {
+                        if let name = demoUser.name, !name.isEmpty { return "\(name) (\(demoUser.displayName))" }
+                        return demoUser.displayName
+                    }()
+                    try? await UserNotification(
+                        userID: list.$requestedBy.id,
+                        type: "shared_list_accepted",
+                        title: "\(label) accepted your shared list",
+                        body: "Your shared watchlist is live — start adding movies from their profile.",
+                        communityID: nil
+                    ).save(on: app.db)
+                }
+                app.logger.info("Demo user auto-accepted shared list \(list.id?.uuidString ?? "?")")
+            }
         } catch {
             app.logger.warning("Demo friend auto-accept failed: \(error)")
         }
