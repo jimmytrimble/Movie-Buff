@@ -55,10 +55,162 @@ struct ProfileAvatar: View {
     }
 }
 
+/// Avatar wrapped in the gold "story ring" — the social accent used on the
+/// friends list and profile headers.
+struct RingedAvatar: View {
+    let imageData: Data?
+    let label: String
+    var size: CGFloat = 46
+    var ringWidth: CGFloat = 2
+
+    var body: some View {
+        ProfileAvatar(imageData: imageData, label: label, size: size)
+            .padding(ringWidth + 2.5)
+            .overlay(
+                Circle()
+                    .stroke(
+                        LinearGradient(
+                            colors: [Theme.gold, Theme.goldSoft, Theme.gold.opacity(0.45)],
+                            startPoint: .topLeading, endPoint: .bottomTrailing
+                        ),
+                        lineWidth: ringWidth
+                    )
+            )
+    }
+}
+
 enum ProfileTab: String, CaseIterable {
     case saved = "Saved"
     case comments = "Comments"
     case ratings = "Ratings"
+
+    var icon: String {
+        switch self {
+        case .saved:    return "bookmark.fill"
+        case .comments: return "text.bubble.fill"
+        case .ratings:  return "hand.thumbsup.fill"
+        }
+    }
+}
+
+// MARK: - Social profile building blocks (shared by self + public profiles)
+
+/// Cover banner behind the profile header: a dimmed collage of the profile's
+/// saved-movie posters (their taste as the backdrop), falling back to the gold
+/// gradient when there's nothing to show.
+struct ProfileCoverBanner: View {
+    let posterURLs: [URL]
+
+    var body: some View {
+        Group {
+            if posterURLs.isEmpty {
+                fallback
+            } else {
+                HStack(spacing: 0) {
+                    ForEach(Array(posterURLs.prefix(4).enumerated()), id: \.offset) { _, url in
+                        CachedAsyncImage(url: url) { phase in
+                            switch phase {
+                            case .success(let image):
+                                image.resizable().scaledToFill()
+                            default:
+                                Rectangle().fill(Theme.surface)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .clipped()
+                    }
+                }
+                .saturation(0.85)
+                .blur(radius: 1.5)
+            }
+        }
+        .overlay(
+            LinearGradient(
+                colors: [.black.opacity(0.05), .black.opacity(0.45)],
+                startPoint: .top, endPoint: .bottom
+            )
+        )
+        .overlay(Theme.gold.opacity(0.06))
+    }
+
+    private var fallback: some View {
+        ZStack {
+            Theme.accentGradient.opacity(0.85)
+            Image(systemName: "film.stack")
+                .font(.system(size: 64, weight: .light))
+                .foregroundStyle(.white.opacity(0.18))
+                .rotationEffect(.degrees(-8))
+                .offset(x: 90, y: 6)
+        }
+    }
+}
+
+/// Saved / Comments / Ratings as tappable stat tiles that drive the content
+/// tabs below — the profile's numbers double as its navigation.
+struct ProfileStatTiles: View {
+    let saved: Int
+    let comments: Int
+    let ratings: Int
+    @Binding var selectedTab: ProfileTab
+
+    var body: some View {
+        HStack(spacing: 10) {
+            tile(.saved, count: saved)
+            tile(.comments, count: comments)
+            tile(.ratings, count: ratings)
+        }
+    }
+
+    private func tile(_ tab: ProfileTab, count: Int) -> some View {
+        let isSelected = selectedTab == tab
+        return Button {
+            withAnimation(.snappy(duration: 0.22)) { selectedTab = tab }
+            Haptics.light()
+        } label: {
+            VStack(spacing: 4) {
+                Text("\(count)")
+                    .font(.title3.weight(.black))
+                    .foregroundStyle(Theme.textPrimary)
+                    .contentTransition(.numericText())
+                Label(tab.rawValue, systemImage: tab.icon)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(isSelected ? Theme.gold : Theme.textSecondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(
+                isSelected ? AnyShapeStyle(Theme.gold.opacity(0.12)) : AnyShapeStyle(Theme.surface),
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(isSelected ? Theme.gold.opacity(0.5) : Color.clear, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// The profile's movie interests as a horizontally scrolling chip rail.
+struct InterestChipsRow: View {
+    let interests: [String]
+
+    var body: some View {
+        if !interests.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(interests, id: \.self) { tag in
+                        Text(tag)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.textSecondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Theme.fill, in: Capsule())
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Permanent top-right toolbar button that opens the current user's profile as a sheet.
@@ -122,8 +274,10 @@ struct ProfileView: View {
     @State private var selectedTab: ProfileTab = .saved
 
     @State private var selectedServices: Set<String> = []
+    @State private var selectedInterests: Set<String> = []
     @State private var wrapped: WrappedDTO?
     @State private var showingWrapped = false
+    @State private var isRemovingAvatar = false
 
     private let service = ProfileService()
 
@@ -137,17 +291,27 @@ struct ProfileView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 20) {
                             header
+                            editActionButtons
                             if isEditing {
+                                // Edit mode takes over the page — just the menu,
+                                // no stats/content competing below it.
                                 editSettingsBox
+                            } else {
+                                ProfileStatTiles(
+                                    saved: profile?.savedCount ?? 0,
+                                    comments: profile?.commentCount ?? 0,
+                                    ratings: profile?.ratings.count ?? 0,
+                                    selectedTab: $selectedTab
+                                )
+                                if let wrapped, wrapped.totalWatched >= 3 {
+                                    WrappedTeaserCard(wrapped: wrapped) { showingWrapped = true }
+                                }
+                                ProfileContentTabs(profile: profile, selectedTab: $selectedTab)
                             }
-                            statsBar
-                            if let wrapped, wrapped.totalWatched >= 3, !isEditing {
-                                WrappedTeaserCard(wrapped: wrapped) { showingWrapped = true }
-                            }
-                            ProfileContentTabs(profile: profile, selectedTab: $selectedTab)
                         }
                         .padding()
                     }
+                    .animation(.snappy(duration: 0.25), value: isEditing)
                 }
             }
             .navigationTitle(auth.isGuest ? "Account" : "Profile")
@@ -161,7 +325,9 @@ struct ProfileView: View {
                     Button("Done") { dismiss() }
                         .foregroundStyle(Theme.accent)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                // Editing moved into the page (the "Edit Profile" pill) so the
+                // toolbar stays purely navigational: friends, then settings.
+                ToolbarItemGroup(placement: .primaryAction) {
                     NavigationLink(value: ProfileRoute.friends) {
                         ZStack(alignment: .topTrailing) {
                             Image(systemName: "person.2.fill")
@@ -176,14 +342,7 @@ struct ProfileView: View {
                             }
                         }
                     }
-                }
-                if !auth.isGuest {
-                    ToolbarItemGroup(placement: .primaryAction) {
-                        Button { toggleEditing() } label: {
-                            Text(isEditing ? "Done" : "Edit")
-                                .fontWeight(isEditing ? .semibold : .regular)
-                                .foregroundStyle(Theme.accent)
-                        }
+                    if !auth.isGuest {
                         NavigationLink(value: ProfileRoute.settings) {
                             Image(systemName: "gearshape.fill")
                                 .foregroundStyle(Theme.accent)
@@ -211,37 +370,71 @@ struct ProfileView: View {
 
     // MARK: Header
 
-    private var header: some View {
-        VStack(spacing: 12) {
-            ZStack(alignment: .bottomTrailing) {
-                ProfileAvatar(imageData: auth.user?.avatarImageData, label: identityLabel, size: 96)
-                    .shadow(color: Theme.gold.opacity(0.35), radius: 12, y: 4)
-                #if canImport(UIKit)
-                if isEditing {
-                    PhotosPicker(selection: $photoItem, matching: .images) {
-                        Image(systemName: isUploadingAvatar ? "hourglass" : "camera.fill")
-                            .font(.caption)
-                            .foregroundStyle(Theme.onAccent)
-                            .padding(8)
-                            .background(Theme.accent, in: Circle())
-                    }
-                    .disabled(isUploadingAvatar)
-                }
-                #endif
-            }
-            Text(identityLabel)
-                .font(.sectionTitle)
-                .foregroundStyle(Theme.textPrimary)
-            if let realName = profile?.user.name, !realName.isEmpty {
-                Text(realName)
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.textSecondary)
-            }
+    /// Posters from the saved list — the cover banner is literally their taste.
+    private var coverPosterURLs: [URL] {
+        (profile?.savedMovies ?? []).compactMap(\.posterAsURL)
+    }
 
-            bioView
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // Cover banner with the avatar overlapping its bottom edge.
+            ZStack(alignment: .bottomLeading) {
+                ProfileCoverBanner(posterURLs: coverPosterURLs)
+                    .frame(height: 148)
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+
+                ZStack(alignment: .bottomTrailing) {
+                    RingedAvatar(
+                        imageData: auth.user?.avatarImageData,
+                        label: identityLabel,
+                        size: 84,
+                        ringWidth: 3
+                    )
+                    .background(Circle().fill(Theme.background))
+                    #if canImport(UIKit)
+                    if isEditing {
+                        PhotosPicker(selection: $photoItem, matching: .images) {
+                            Image(systemName: isUploadingAvatar ? "hourglass" : "camera.fill")
+                                .font(.caption)
+                                .foregroundStyle(Theme.onAccent)
+                                .padding(8)
+                                .background(Theme.accent, in: Circle())
+                        }
+                        .disabled(isUploadingAvatar)
+                    }
+                    #endif
+                }
+                .padding(.leading, 12)
+                .offset(y: 42)
+            }
+            .padding(.bottom, 42)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text(identityLabel)
+                        .font(.title2.weight(.black))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    if auth.isPremium {
+                        Label("Premium", systemImage: "crown.fill")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(Theme.onAccent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Theme.accentGradient, in: Capsule())
+                    }
+                }
+                if let realName = profile?.user.name, !realName.isEmpty {
+                    Text(realName)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                bioView
+                InterestChipsRow(interests: auth.user?.interests ?? [])
+                    .padding(.top, 2)
+            }
+            .padding(.horizontal, 2)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 8)
         .onChange(of: photoItem) { _, newItem in
             guard let newItem else { return }
             Task { await uploadAvatar(newItem) }
@@ -255,12 +448,75 @@ struct ProfileView: View {
             Text(bio)
                 .font(.footnote)
                 .foregroundStyle(Theme.textSecondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
+                .multilineTextAlignment(.leading)
         }
     }
 
-    /// Enter/leave edit mode. Persists a changed bio when leaving.
+    /// The "Edit Profile" pill when browsing; "Cancel / Save Changes" while editing.
+    @ViewBuilder
+    private var editActionButtons: some View {
+        if isEditing {
+            HStack(spacing: 10) {
+                Button {
+                    cancelEditing()
+                } label: {
+                    Text("Cancel")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .foregroundStyle(Theme.textPrimary)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    toggleEditing()
+                } label: {
+                    Group {
+                        if isSavingInfo {
+                            ProgressView().tint(Theme.onAccent)
+                        } else {
+                            Label("Save Changes", systemImage: "checkmark")
+                                .font(.subheadline.weight(.bold))
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                    .background(Theme.accentGradient, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .foregroundStyle(Theme.onAccent)
+                }
+                .buttonStyle(.plain)
+                .disabled(isSavingInfo)
+            }
+        } else {
+            Button {
+                toggleEditing()
+            } label: {
+                Label("Edit Profile", systemImage: "pencil")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .foregroundStyle(Theme.textPrimary)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(Theme.divider, lineWidth: 0.5)
+                    )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    /// Leave edit mode without persisting anything.
+    private func cancelEditing() {
+        bioDraft = profile?.user.bio ?? ""
+        nameDraft = profile?.user.name ?? ""
+        selectedServices = Set(profile?.user.services ?? [])
+        selectedInterests = Set(profile?.user.interests ?? [])
+        withAnimation(.easeInOut(duration: 0.2)) { isEditing = false }
+    }
+
+    /// Enter/leave edit mode. Persists changed fields when leaving via Save.
     private func toggleEditing() {
         if isEditing {
             let trimmedBio = bioDraft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -268,11 +524,13 @@ struct ProfileView: View {
             let bioChanged = trimmedBio != (profile?.user.bio ?? "")
             let nameChanged = trimmedName != (profile?.user.name ?? "")
             let servicesChanged = selectedServices != Set(profile?.user.services ?? [])
-            if bioChanged || nameChanged || servicesChanged {
+            let interestsChanged = selectedInterests != Set(profile?.user.interests ?? [])
+            if bioChanged || nameChanged || servicesChanged || interestsChanged {
                 Task {
                     await saveInfo(
                         bio: bioChanged || nameChanged ? bioDraft : nil,
                         name: bioChanged || nameChanged ? nameDraft : nil,
+                        interests: interestsChanged ? orderedInterests(selectedInterests) : nil,
                         services: servicesChanged ? orderedServices(selectedServices) : nil
                     )
                 }
@@ -281,62 +539,111 @@ struct ProfileView: View {
             bioDraft = profile?.user.bio ?? ""
             nameDraft = profile?.user.name ?? ""
             selectedServices = Set(profile?.user.services ?? [])
+            selectedInterests = Set(profile?.user.interests ?? [])
         }
         withAnimation(.easeInOut(duration: 0.2)) { isEditing.toggle() }
     }
 
-    /// Conditionally-rendered settings box (bio + visibility), shown only in Edit mode.
+    /// Edit mode's full-page menu: icon-headed cards in the same floating-card
+    /// language as the rest of the redesigned profile.
     private var editSettingsBox: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Name").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
+        VStack(alignment: .leading, spacing: 14) {
+            editCard("About you", icon: "person.text.rectangle.fill") {
+                fieldHeader("Name")
                 TextField("", text: $nameDraft,
                           prompt: Text("Add your name").foregroundColor(.gray))
                     #if os(iOS)
                     .textInputAutocapitalization(.words)
                     #endif
                     .modifier(ProfileFieldStyle())
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Bio").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
+                fieldHeader("Bio")
                 TextField("", text: $bioDraft,
                           prompt: Text("Add a short bio").foregroundColor(.gray),
                           axis: .vertical)
                     .lineLimit(3, reservesSpace: true)
                     .modifier(ProfileFieldStyle())
+                if auth.user?.avatarImageData != nil {
+                    Button(role: .destructive) {
+                        Task { await removeAvatar() }
+                    } label: {
+                        if isRemovingAvatar {
+                            ProgressView().tint(Theme.textSecondary)
+                        } else {
+                            Label("Remove profile photo", systemImage: "person.crop.circle.badge.xmark")
+                                .font(.caption.weight(.semibold))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.red.opacity(0.85))
+                    .disabled(isRemovingAvatar)
+                    .padding(.top, 2)
+                }
             }
-            servicesSection
-            visibilitySection
-            sectionPrivacySection
+
+            editCard("Movie interests", icon: "sparkles") {
+                Text("Shown on your profile, and used to suggest communities and friends with matching taste.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                SelectableChips(options: InterestOptions.all, selected: $selectedInterests)
+            }
+
+            editCard("Streaming services", icon: "tv.fill") {
+                Text("Used to highlight titles you can watch now, and to build watch-party decks everyone can stream.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                SelectableChips(options: StreamingServiceOptions.all, selected: $selectedServices)
+            }
+
+            editCard("Privacy", icon: "lock.fill") {
+                visibilitySection
+                sectionPrivacySection
+            }
         }
-        .padding(14)
-        .background(Theme.surface.opacity(0.5), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(Theme.accent.opacity(0.3), lineWidth: 1)
-        )
         .transition(.opacity.combined(with: .move(edge: .top)))
     }
 
-    /// "My streaming services" — powers the ✓ badges on Where to Watch and the
-    /// "only what we can all stream" watch-party filter.
-    private var servicesSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("My streaming services")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Theme.textPrimary)
-            Text("Used to highlight titles you can watch now, and to build watch-party decks everyone can stream.")
-                .font(.caption)
-                .foregroundStyle(Theme.textSecondary)
-            SelectableChips(options: StreamingServiceOptions.all, selected: $selectedServices)
-        }
-        .padding(12)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+    private func fieldHeader(_ text: String) -> some View {
+        Text(text)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Theme.textSecondary)
     }
 
-    /// Preserve the catalog's canonical ordering when persisting the selection.
+    private func editCard<Content: View>(
+        _ title: String,
+        icon: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(Theme.textPrimary)
+                .symbolRenderingMode(.hierarchical)
+            content()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle(cornerRadius: 16)
+    }
+
+    /// Preserve each catalog's canonical ordering when persisting a selection.
     private func orderedServices(_ selection: Set<String>) -> [String] {
         StreamingServiceOptions.all.filter { selection.contains($0) }
+    }
+
+    private func orderedInterests(_ selection: Set<String>) -> [String] {
+        InterestOptions.all.filter { selection.contains($0) }
+    }
+
+    private func removeAvatar() async {
+        isRemovingAvatar = true
+        defer { isRemovingAvatar = false }
+        do {
+            _ = try await service.deleteAvatar()
+            await auth.refreshUser()
+            Haptics.light()
+        } catch {
+            Toasts.shared.showError(error)
+        }
     }
 
     private var visibilitySection: some View {
@@ -401,31 +708,6 @@ struct ProfileView: View {
         }
     }
 
-    private var statsBar: some View {
-        HStack(spacing: 0) {
-            stat(count: profile?.savedCount ?? 0, label: "Saved")
-            divider
-            stat(count: profile?.commentCount ?? 0, label: "Comments")
-            divider
-            stat(count: profile?.ratings.count ?? 0, label: "Ratings")
-        }
-        .padding(.vertical, 12)
-        .overlay(alignment: .top) { Rectangle().fill(Theme.divider).frame(height: 0.5) }
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.divider).frame(height: 0.5) }
-    }
-
-    private func stat(count: Int, label: String) -> some View {
-        VStack(spacing: 2) {
-            Text("\(count)").font(.title3.weight(.black)).foregroundStyle(Theme.textPrimary)
-            Text(label).font(.caption2).foregroundStyle(Theme.textSecondary)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private var divider: some View {
-        Rectangle().fill(Theme.fill).frame(width: 1, height: 28)
-    }
-
     private var identityLabel: String {
         if let name = auth.user?.displayName, !name.isEmpty { return name }
         return auth.user?.email ?? "You"
@@ -483,6 +765,7 @@ struct ProfileView: View {
             commentsVis = loaded.user.commentsVisibility.flatMap(ProfileVisibility.init) ?? .friends
             ratingsVis = loaded.user.ratingsVisibility.flatMap(ProfileVisibility.init) ?? .friends
             selectedServices = Set(loaded.user.services ?? [])
+            selectedInterests = Set(loaded.user.interests ?? [])
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -493,6 +776,7 @@ struct ProfileView: View {
     private func saveInfo(
         bio: String? = nil,
         name: String? = nil,
+        interests: [String]? = nil,
         services: [String]? = nil,
         isPublic newPublic: Bool? = nil,
         savedVisibility: ProfileVisibility? = nil,
@@ -505,6 +789,7 @@ struct ProfileView: View {
             let updated = try await service.updateInfo(
                 bio: bio?.trimmingCharacters(in: .whitespacesAndNewlines),
                 name: name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                interests: interests,
                 services: services,
                 isPublic: newPublic,
                 savedVisibility: savedVisibility?.rawValue,
@@ -756,7 +1041,14 @@ struct AccountSettingsView: View {
     /// Second safety gate — deleting only proceeds after BOTH confirmations.
     @State private var showingFinalDeleteConfirm = false
     @State private var isDeleting = false
+    @State private var showingBlocked = false
     @AppStorage(AppThemeMode.storageKey) private var themeModeRaw = AppThemeMode.system.rawValue
+
+    private var appVersion: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
+        return "\(version) (\(build))"
+    }
 
     private var currentEmail: String { auth.user?.email ?? "" }
     private var currentDisplayName: String { auth.user?.displayName ?? "" }
@@ -796,6 +1088,36 @@ struct AccountSettingsView: View {
                         .pickerStyle(.segmented)
                         Text("Choose how Movie Buff looks. System follows your device setting.")
                             .font(.caption).foregroundStyle(Theme.textTertiary)
+                    }
+
+                    #if os(iOS)
+                    section(title: "Notifications") {
+                        Button {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        } label: {
+                            settingsRow(
+                                icon: "bell.badge.fill",
+                                title: "Notification settings",
+                                detail: "Manage alerts for shares, watch parties, and premieres in iOS Settings."
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    #endif
+
+                    section(title: "Privacy & Safety") {
+                        Button {
+                            showingBlocked = true
+                        } label: {
+                            settingsRow(
+                                icon: "hand.raised.fill",
+                                title: "Blocked users",
+                                detail: "Review the people you've blocked and unblock them any time."
+                            )
+                        }
+                        .buttonStyle(.plain)
                     }
 
                     section(title: "Account") {
@@ -849,9 +1171,21 @@ struct AccountSettingsView: View {
                             .font(.caption).foregroundStyle(Theme.textSecondary)
                         deleteAccountButton
                     }
+
+                    HStack {
+                        Spacer()
+                        Text("Movie Buff \(appVersion)")
+                            .font(.caption2)
+                            .foregroundStyle(Theme.textTertiary)
+                        Spacer()
+                    }
+                    .padding(.top, 4)
                 }
                 .padding()
             }
+        }
+        .sheet(isPresented: $showingBlocked) {
+            BlockedUsersView()
         }
         .confirmationDialog(
             "Delete your account?",
@@ -944,6 +1278,30 @@ struct AccountSettingsView: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Tappable settings row: tinted icon tile, title + caption, chevron.
+    private func settingsRow(icon: String, title: String, detail: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.subheadline)
+                .foregroundStyle(Theme.accent)
+                .frame(width: 34, height: 34)
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.textTertiary)
+        }
+        .contentShape(Rectangle())
     }
 
     private func fieldLabel(_ text: String) -> some View {

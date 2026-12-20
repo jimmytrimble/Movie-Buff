@@ -58,10 +58,13 @@ final class NotificationsStore {
         }()
         let (loadedFriends, count, loadedParties, loadedApp) =
             await (friendsTask, countTask, partiesTask, appTask)
-        if let loadedFriends { friends = loadedFriends }
-        if let count { storedUnreadCount = count }
-        if let loadedParties { watchParties = loadedParties }
-        if let loadedApp { appNotifications = loadedApp }
+        // Only assign when the data actually changed: this refresh runs on every
+        // appearance (often mid push-transition), and gratuitous @Observable writes
+        // rebuild the whole list while the navigation animation is in flight.
+        if let loadedFriends, loadedFriends != friends { friends = loadedFriends }
+        if let count, count != storedUnreadCount { storedUnreadCount = count }
+        if let loadedParties, loadedParties != watchParties { watchParties = loadedParties }
+        if let loadedApp, loadedApp != appNotifications { appNotifications = loadedApp }
     }
 
     func markAppNotificationRead(_ id: UUID) async {
@@ -166,84 +169,97 @@ struct FriendsView: View {
                     )
                 }
             } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    #if os(iOS)
-                    notificationPermissionBanner
-                    #endif
+            // A real List (not ScrollView+VStack): native scrolling, native swipe
+            // actions, native pull-to-refresh. The old custom swipe-gesture rows
+            // intermittently blocked scrolling on first presentation.
+            List {
+                #if os(iOS)
+                notificationPermissionBanner
+                    .friendsListRow()
+                #endif
 
-                    searchSection
+                searchSection
+                    .friendsListRow()
 
-                    if let infoMessage {
-                        banner(text: infoMessage, color: .green)
-                    }
-                    if let errorMessage {
-                        banner(text: errorMessage, color: .orange)
-                    }
+                if let infoMessage {
+                    banner(text: infoMessage, color: .green)
+                        .friendsListRow()
+                }
+                if let errorMessage {
+                    banner(text: errorMessage, color: .orange)
+                        .friendsListRow()
+                }
 
-                    if !notifications.watchParties.isEmpty, let uid = auth.user?.id {
-                        section(title: "Watch Parties", count: notifications.watchParties.count) {
-                            VStack(spacing: 0) {
-                                ForEach(notifications.watchParties) { party in
-                                    watchPartyRow(party, uid: uid)
+                if !incoming.isEmpty {
+                    requestsRail
+                        .friendsListRow()
+                }
+
+                if !notifications.watchParties.isEmpty, let uid = auth.user?.id {
+                    SectionHeader("Watch Parties", count: notifications.watchParties.count)
+                        .friendsListRow(top: 14, bottom: 2)
+                    ForEach(notifications.watchParties) { party in
+                        watchPartyRow(party, uid: uid)
+                            .friendsListRow()
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) {
+                                    Task { await dismissParty(party) }
+                                } label: {
+                                    Label(partyDismissLabel(party).label,
+                                          systemImage: partyDismissLabel(party).icon)
                                 }
                             }
-                        }
-                    }
-
-                    if !incoming.isEmpty {
-                        section(title: "Requests", count: incoming.count) {
-                            VStack(spacing: 0) {
-                                ForEach(incoming) { friend in
-                                    IncomingRequestRow(
-                                        friend: friend,
-                                        onAccept: { await accept(friend) },
-                                        onDecline: { await removeOrDecline(friend) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if !accepted.isEmpty {
-                        section(title: "Friends", count: accepted.count) {
-                            VStack(spacing: 0) {
-                                ForEach(accepted) { friend in
-                                    SwipeActionContainer(
-                                        actionLabel: "Remove",
-                                        actionIcon: "person.badge.minus",
-                                        actionColor: .red,
-                                        perform: { Task { await removeOrDecline(friend) } }
-                                    ) {
-                                        NavigationLink(value: friend) {
-                                            FriendRow(friend: friend)
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if !outgoing.isEmpty {
-                        section(title: "Sent", count: outgoing.count) {
-                            VStack(spacing: 0) {
-                                ForEach(outgoing) { friend in
-                                    SentRequestRow(
-                                        friend: friend,
-                                        onCancel: { await removeOrDecline(friend) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if notifications.friends.isEmpty {
-                        emptyState
                     }
                 }
-                .padding()
+
+                if !accepted.isEmpty {
+                    SectionHeader("Friends", count: accepted.count)
+                        .friendsListRow(top: 14, bottom: 2)
+                    ForEach(accepted) { friend in
+                        FriendCardRow(friend: friend)
+                            .background {
+                                // Invisible link so the card navigates without the
+                                // system disclosure chevron the List would add.
+                                NavigationLink(value: friend) { EmptyView() }.opacity(0)
+                            }
+                            .friendsListRow()
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) {
+                                    Task { await removeOrDecline(friend) }
+                                } label: {
+                                    Label("Remove", systemImage: "person.badge.minus")
+                                }
+                            }
+                    }
+                }
+
+                if !outgoing.isEmpty {
+                    SectionHeader("Sent", count: outgoing.count)
+                        .friendsListRow(top: 14, bottom: 2)
+                    ForEach(outgoing) { friend in
+                        SentRequestRow(
+                            friend: friend,
+                            onCancel: { await removeOrDecline(friend) }
+                        )
+                        .friendsListRow()
+                    }
+                }
+
+                if notifications.friends.isEmpty {
+                    EmptyStateView(
+                        icon: "person.2.badge.plus",
+                        title: "No friends yet",
+                        message: "Search above to find people — then share movies, match tastes, and host watch parties together."
+                    )
+                    .friendsListRow(top: 40)
+                }
+
+                // Breathing room past the last card.
+                Color.clear.frame(height: 24)
+                    .friendsListRow()
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .refreshable { await notifications.refresh() }
             }
         }
@@ -468,37 +484,6 @@ struct FriendsView: View {
         }
     }
 
-    private var emptyState: some View {
-        VStack(spacing: 14) {
-            Image("MovieBuffIcon")
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: 88, height: 88)
-                .opacity(0.85)
-            Text("No friends yet")
-                .font(.sectionTitle)
-                .foregroundStyle(Theme.textPrimary)
-            Text("Send a request by email to get started.")
-                .font(.footnote)
-                .foregroundStyle(Theme.textSecondary)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 60)
-    }
-
-    @ViewBuilder
-    private func section<Content: View>(
-        title: String,
-        count: Int,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title, count: count)
-            content()
-        }
-    }
-
     private func banner(text: String, color: Color) -> some View {
         Text(text)
             .font(.footnote)
@@ -570,12 +555,63 @@ struct FriendsView: View {
 
     @ViewBuilder
     private func watchPartyRow(_ party: WatchPartyDTO, uid: UUID) -> some View {
-        WatchPartySwipeRow(
-            party: party,
-            currentUserID: uid,
-            onOpen: { activeParty = party },
-            onDismissed: { await notifications.refreshWatchParties() }
-        )
+        Button {
+            activeParty = party
+        } label: {
+            WatchPartyInviteRow(party: party, currentUserID: uid)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func partyDismissLabel(_ party: WatchPartyDTO) -> (label: String, icon: String) {
+        if party.isHost { return ("Cancel", "trash.fill") }
+        if party.statusEnum == .lobby { return ("Decline", "xmark") }
+        return ("Leave", "rectangle.portrait.and.arrow.right")
+    }
+
+    private func dismissParty(_ party: WatchPartyDTO) async {
+        let partyService = WatchPartyService()
+        if party.isHost {
+            try? await partyService.end(party.id)
+        } else if party.statusEnum == .lobby {
+            try? await partyService.decline(party.id)
+        } else {
+            try? await partyService.end(party.id)
+        }
+        await notifications.refreshWatchParties()
+    }
+
+    // MARK: Incoming requests rail
+
+    /// Horizontally scrolling request cards — front and center, social-feed style.
+    private var requestsRail: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader("Friend Requests", count: incoming.count)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(incoming) { friend in
+                        FriendRequestCard(
+                            friend: friend,
+                            onAccept: { await accept(friend) },
+                            onDecline: { await removeOrDecline(friend) }
+                        )
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .padding(.top, 8)
+    }
+}
+
+/// Small file-private helper: transparent, separator-free list rows so the List
+/// reads as a feed of floating cards on the app gradient.
+private extension View {
+    func friendsListRow(top: CGFloat = 6, bottom: CGFloat = 6) -> some View {
+        self
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: top, leading: 16, bottom: bottom, trailing: 16))
     }
 }
 
@@ -593,7 +629,7 @@ private struct UserSearchRow: View {
         HStack(spacing: 12) {
             NavigationLink(value: user) {
                 HStack(spacing: 12) {
-                    AvatarView(label: displayLabel)
+                    ProfileAvatar(imageData: user.avatarImageData, label: displayLabel, size: 40)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(displayLabel)
                             .font(.subheadline.weight(.semibold))
@@ -645,7 +681,7 @@ private struct IncomingRequestRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AvatarView(label: friend.displayLabel)
+            ProfileAvatar(imageData: friend.user.avatarImageData, label: friend.displayLabel, size: 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text(friend.displayLabel).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
                 if let realName = friend.user.name, !realName.isEmpty {
@@ -680,16 +716,26 @@ private struct IncomingRequestRow: View {
     }
 }
 
-private struct FriendRow: View {
+/// Friend as a floating card: photo (or initials) in a gold story ring,
+/// name + real name, chevron. Swipe left to remove.
+private struct FriendCardRow: View {
     let friend: FriendDTO
 
     var body: some View {
         HStack(spacing: 12) {
-            AvatarView(label: friend.displayLabel)
+            RingedAvatar(
+                imageData: friend.user.avatarImageData,
+                label: friend.displayLabel,
+                size: 46
+            )
             VStack(alignment: .leading, spacing: 2) {
-                Text(friend.displayLabel).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
+                Text(friend.displayLabel)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Theme.textPrimary)
                 if let realName = friend.user.name, !realName.isEmpty {
                     Text(realName).font(.caption).foregroundStyle(Theme.textSecondary)
+                } else if let bio = friend.user.bio, !bio.isEmpty {
+                    Text(bio).font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(1)
                 }
             }
             Spacer()
@@ -697,7 +743,78 @@ private struct FriendRow: View {
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(Theme.textTertiary)
         }
-        .flatListRow()
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+        .cardStyle(cornerRadius: 16)
+    }
+}
+
+/// Incoming request as a vertical card in the horizontal rail: big ringed
+/// avatar (tap → profile), name, Accept / decline controls.
+private struct FriendRequestCard: View {
+    let friend: FriendDTO
+    let onAccept: () async -> Void
+    let onDecline: () async -> Void
+
+    @State private var isBusy = false
+
+    var body: some View {
+        VStack(spacing: 10) {
+            NavigationLink(value: friend) {
+                VStack(spacing: 8) {
+                    RingedAvatar(
+                        imageData: friend.user.avatarImageData,
+                        label: friend.displayLabel,
+                        size: 62,
+                        ringWidth: 2.5
+                    )
+                    VStack(spacing: 1) {
+                        Text(friend.displayLabel)
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(Theme.textPrimary)
+                            .lineLimit(1)
+                        Text(friend.user.name?.isEmpty == false ? friend.user.name! : "wants to be friends")
+                            .font(.caption2)
+                            .foregroundStyle(Theme.textSecondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+
+            if isBusy {
+                ProgressView().tint(Theme.textSecondary).frame(height: 30)
+            } else {
+                HStack(spacing: 8) {
+                    Button {
+                        Task { isBusy = true; await onAccept(); isBusy = false }
+                    } label: {
+                        Text("Accept")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Theme.onAccent)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 7)
+                            .background(Theme.accentGradient, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    Button {
+                        Task { isBusy = true; await onDecline(); isBusy = false }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Theme.textPrimary)
+                            .padding(8)
+                            .background(Theme.fill, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(width: 150)
+        .cardStyle(cornerRadius: 18)
     }
 }
 
@@ -709,10 +826,17 @@ private struct SentRequestRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AvatarView(label: friend.displayLabel)
+            ProfileAvatar(
+                imageData: friend.user.avatarImageData,
+                label: friend.displayLabel,
+                size: 40
+            )
+            .opacity(0.75)
             VStack(alignment: .leading, spacing: 2) {
                 Text(friend.displayLabel).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
-                Text("Pending").font(.caption).foregroundStyle(.yellow.opacity(0.8))
+                Label("Pending", systemImage: "clock")
+                    .font(.caption)
+                    .foregroundStyle(Theme.gold.opacity(0.85))
             }
             Spacer()
             if isBusy {
@@ -731,13 +855,10 @@ private struct SentRequestRow: View {
                 .buttonStyle(.plain)
             }
         }
-        .flatListRow()
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .cardStyle(cornerRadius: 16)
     }
-}
-
-private struct AvatarView: View {
-    let label: String
-    var body: some View { InitialAvatar(label: label, size: 40) }
 }
 
 struct FriendMoviesView: View {

@@ -72,6 +72,7 @@ public func configure(_ app: Application) async throws {
     try configureAPNS(app)
     try routes(app)
     PremiereNightScheduler.start(app)
+    DemoProfileSeeder.start(app)
 }
 
 private func configureDatabase(_ app: Application) throws {

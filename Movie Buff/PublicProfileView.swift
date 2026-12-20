@@ -61,7 +61,12 @@ struct PublicProfileView: View {
                         if let tasteMatch, tasteMatch.hasEnoughData, !profile.isSelf {
                             TasteMatchCard(match: tasteMatch, otherName: profile.user.displayLabel)
                         }
-                        statsBar(profile)
+                        ProfileStatTiles(
+                            saved: profile.savedCount,
+                            comments: profile.commentCount,
+                            ratings: profile.ratings.count,
+                            selectedTab: $selectedTab
+                        )
                         ProfileContentTabs(profile: profile, selectedTab: $selectedTab)
                     }
                     .padding()
@@ -130,20 +135,55 @@ struct PublicProfileView: View {
     }
 
     private func header(_ profile: ProfileDTO) -> some View {
-        VStack(spacing: 12) {
-            ProfileAvatar(imageData: profile.user.avatarImageData,
-                          label: profile.user.displayLabel, size: 96)
-                .shadow(color: Theme.gold.opacity(0.35), radius: 12, y: 4)
-            Text(profile.user.displayLabel)
-                .font(.sectionTitle).foregroundStyle(Theme.textPrimary)
-            if let bio = profile.user.bio, !bio.isEmpty {
-                Text(bio)
-                    .font(.footnote).foregroundStyle(Theme.textSecondary)
-                    .multilineTextAlignment(.center)
+        VStack(alignment: .leading, spacing: 12) {
+            // Their saved posters as the cover — the profile wears its taste.
+            ZStack(alignment: .bottomLeading) {
+                ProfileCoverBanner(posterURLs: profile.savedMovies.compactMap(\.posterAsURL))
+                    .frame(height: 148)
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+
+                RingedAvatar(
+                    imageData: profile.user.avatarImageData,
+                    label: profile.user.displayLabel,
+                    size: 84,
+                    ringWidth: 3
+                )
+                .background(Circle().fill(Theme.background))
+                .padding(.leading, 12)
+                .offset(y: 42)
             }
+            .padding(.bottom, 42)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text(profile.user.displayLabel)
+                        .font(.title2.weight(.black))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    if profile.isFriend {
+                        Label("Friends", systemImage: "checkmark.seal.fill")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(Theme.gold)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Theme.gold.opacity(0.12), in: Capsule())
+                    }
+                }
+                if let realName = profile.user.name, !realName.isEmpty {
+                    Text(realName)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                if let bio = profile.user.bio, !bio.isEmpty {
+                    Text(bio)
+                        .font(.footnote).foregroundStyle(Theme.textSecondary)
+                        .multilineTextAlignment(.leading)
+                }
+                InterestChipsRow(interests: profile.user.interests ?? [])
+                    .padding(.top, 2)
+            }
+            .padding(.horizontal, 2)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 8)
     }
 
     @ViewBuilder
@@ -215,31 +255,6 @@ struct PublicProfileView: View {
                 .buttonStyle(.plain)
             }
         }
-    }
-
-    private func statsBar(_ profile: ProfileDTO) -> some View {
-        HStack(spacing: 0) {
-            stat(profile.savedCount, "Saved")
-            divider
-            stat(profile.commentCount, "Comments")
-            divider
-            stat(profile.ratings.count, "Ratings")
-        }
-        .padding(.vertical, 12)
-        .overlay(alignment: .top) { Rectangle().fill(Theme.divider).frame(height: 0.5) }
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.divider).frame(height: 0.5) }
-    }
-
-    private func stat(_ count: Int, _ label: String) -> some View {
-        VStack(spacing: 2) {
-            Text("\(count)").font(.title3.weight(.black)).foregroundStyle(Theme.textPrimary)
-            Text(label).font(.caption2).foregroundStyle(Theme.textSecondary)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private var divider: some View {
-        Rectangle().fill(Theme.fill).frame(width: 1, height: 28)
     }
 
     private func load() async {
@@ -423,5 +438,114 @@ extension View {
     ) -> some View {
         modifier(UserSafetyActions(user: user, showingBlock: showingBlock,
                                    showingReport: showingReport, onBlocked: onBlocked))
+    }
+}
+
+// MARK: - Blocked users management (Settings → Privacy & Safety)
+
+/// Everyone the signed-in user has blocked, with one-tap unblock.
+struct BlockedUsersView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var blocked: [UserDTO] = []
+    @State private var isLoading = true
+    @State private var unblockingIDs: Set<UUID> = []
+
+    private let service = SafetyService()
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.backgroundGradient.ignoresSafeArea()
+                if isLoading {
+                    ProgressView().tint(Theme.accent)
+                } else if blocked.isEmpty {
+                    EmptyStateView(
+                        icon: "hand.raised.slash",
+                        title: "No blocked users",
+                        message: "People you block will show up here — you can unblock them any time."
+                    )
+                } else {
+                    List {
+                        ForEach(blocked) { user in
+                            HStack(spacing: 12) {
+                                ProfileAvatar(
+                                    imageData: user.avatarImageData,
+                                    label: user.displayLabel,
+                                    size: 40
+                                )
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(user.displayLabel)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(Theme.textPrimary)
+                                    if let name = user.name, !name.isEmpty {
+                                        Text(name)
+                                            .font(.caption)
+                                            .foregroundStyle(Theme.textSecondary)
+                                    }
+                                }
+                                Spacer()
+                                Button {
+                                    Task { await unblock(user) }
+                                } label: {
+                                    if unblockingIDs.contains(user.id) {
+                                        ProgressView().tint(Theme.textSecondary)
+                                    } else {
+                                        Text("Unblock")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(Theme.textPrimary)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .background(Theme.fill, in: Capsule())
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(unblockingIDs.contains(user.id))
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .cardStyle(cornerRadius: 16)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                        }
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .refreshable { await load() }
+                }
+            }
+            .navigationTitle("Blocked Users")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbarBackground(Theme.background, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                        .foregroundStyle(Theme.accent)
+                }
+            }
+            .task { await load() }
+        }
+    }
+
+    private func load() async {
+        if let loaded = try? await service.blockedUsers() {
+            blocked = loaded
+        }
+        isLoading = false
+    }
+
+    private func unblock(_ user: UserDTO) async {
+        unblockingIDs.insert(user.id)
+        defer { unblockingIDs.remove(user.id) }
+        do {
+            try await service.unblock(userID: user.id)
+            blocked.removeAll { $0.id == user.id }
+            Haptics.light()
+        } catch {
+            Toasts.shared.showError(error)
+        }
     }
 }
