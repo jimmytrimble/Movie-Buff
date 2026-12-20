@@ -795,15 +795,19 @@ struct SwipeActionContainer<Content: View>: View {
                 .offset(x: currentOffset)
         }
         .clipShape(RoundedRectangle(cornerRadius: radius))
-        // Low-priority so taps still reach the row; only near-horizontal drags swipe.
-        .gesture(
+        // Must be simultaneous: a plain .gesture claims the touch after 20pt of
+        // movement in ANY direction, which steals vertical drags from the
+        // enclosing ScrollView and makes the list unscrollable. Simultaneous
+        // leaves scrolling intact; the dominance guards keep vertical scrolls
+        // from sliding the row sideways.
+        .simultaneousGesture(
             DragGesture(minimumDistance: 20)
                 .updating($dragWidth) { value, state, _ in
-                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                    guard abs(value.translation.width) > abs(value.translation.height) * 1.5 else { return }
                     state = value.translation.width
                 }
                 .onEnded { value in
-                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                    guard abs(value.translation.width) > abs(value.translation.height) * 1.5 else { return }
                     let projected = offset + value.translation.width
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
                         offset = projected < -revealWidth / 2 ? -revealWidth : 0

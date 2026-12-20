@@ -1,5 +1,19 @@
 import SwiftUI
 
+/// Unique navigation wrappers so this screen's pushes never share a value type
+/// with destinations registered elsewhere in the same stack (e.g. FriendsView
+/// registers UserDTO and WatchPartyDTO). Duplicate same-type registrations
+/// corrupt NavigationStack on iOS 26.
+nonisolated struct ProfileChatRoute: Hashable, Identifiable {
+    let user: UserDTO
+    var id: UUID { user.id }
+}
+
+nonisolated struct ProfilePartyRoute: Hashable, Identifiable {
+    let party: WatchPartyDTO
+    var id: UUID { party.id }
+}
+
 /// Another user's profile. Profiles themselves are a general feature; the
 /// **Message** action is premium and only offered to accepted friends.
 struct PublicProfileView: View {
@@ -18,12 +32,11 @@ struct PublicProfileView: View {
     @State private var errorMessage: String?
     @State private var selectedTab: ProfileTab = .saved
 
-    @State private var chatTarget: UserDTO?
+    @State private var chatTarget: ProfileChatRoute?
     @State private var showPaywall = false
     @State private var requestSent = false
     @State private var showingWatchParty = false
-    @State private var showingSharedList = false
-    @State private var activeParty: WatchPartyDTO?
+    @State private var activeParty: ProfilePartyRoute?
     @State private var showingBlock = false
     @State private var showingReport = false
 
@@ -92,18 +105,15 @@ struct PublicProfileView: View {
         .navigationDestination(for: MovieSummary.self) { movie in
             MovieDetailView(imdbID: movie.imdbID)
         }
-        .navigationDestination(item: $chatTarget) { user in
-            ChatView(otherUser: user)
+        .navigationDestination(item: $chatTarget) { route in
+            ChatView(otherUser: route.user)
         }
-        .navigationDestination(isPresented: $showingSharedList) {
-            SharedWatchlistView(
-                friendID: userID,
-                friendName: profile?.user.displayLabel ?? preloadedName ?? "your friend"
-            )
+        .navigationDestination(for: SharedListRoute.self) { route in
+            SharedWatchlistView(friendID: route.friendID, friendName: route.friendName)
         }
-        .navigationDestination(item: $activeParty) { party in
+        .navigationDestination(item: $activeParty) { route in
             if let uid = auth.user?.id {
-                WatchPartyRootView(party: party, currentUserID: uid)
+                WatchPartyRootView(party: route.party, currentUserID: uid)
             }
         }
         .sheet(isPresented: $showPaywall) {
@@ -113,7 +123,7 @@ struct PublicProfileView: View {
         }
         .sheet(isPresented: $showingWatchParty) {
             if let friend {
-                WatchPartySetupView(friend: friend) { party in activeParty = party }
+                WatchPartySetupView(friend: friend) { party in activeParty = ProfilePartyRoute(party: party) }
             }
         }
         .task { await load() }
@@ -142,7 +152,7 @@ struct PublicProfileView: View {
             if profile.isFriend {
                 VStack(spacing: 10) {
                     Button {
-                        if auth.isPremium { chatTarget = profile.user }
+                        if auth.isPremium { chatTarget = ProfileChatRoute(user: profile.user) }
                         else { showPaywall = true }
                     } label: {
                         Label("Message", systemImage: "bubble.left.and.bubble.right.fill")
@@ -172,9 +182,10 @@ struct PublicProfileView: View {
                             .buttonStyle(.plain)
                         }
 
-                        Button {
-                            showingSharedList = true
-                        } label: {
+                        NavigationLink(value: SharedListRoute(
+                            friendID: profile.user.id,
+                            friendName: profile.user.displayLabel
+                        )) {
                             Label("Our List", systemImage: "rectangle.stack.badge.person.crop")
                                 .font(.subheadline.weight(.semibold))
                                 .frame(maxWidth: .infinity)

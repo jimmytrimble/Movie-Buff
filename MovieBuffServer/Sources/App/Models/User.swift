@@ -30,6 +30,10 @@ final class User: Model, @unchecked Sendable {
     /// "free" to force free, regardless of subscription state. Nil = use the
     /// subscription fields normally. Edit this column directly in the DB.
     @OptionalField(key: "tier_override") var tierOverride: String?
+    /// App-wide moderation admin. Receives community reports and reviews
+    /// community proposals. No endpoint sets this — edit the column directly
+    /// in the DB (same trust model as `tier_override`).
+    @OptionalField(key: "is_admin") var isAdmin: Bool?
 
     // Profile — a general (non-premium) feature.
     @OptionalField(key: "bio") var bio: String?

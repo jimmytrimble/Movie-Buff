@@ -36,6 +36,7 @@ struct CommunityController: RouteCollection {
         protected.get("proposed", use: proposed)
         protected.post(use: propose)
         protected.post(":communityID", "vote", use: voteProposal)
+        protected.post(":communityID", "review", use: reviewProposal)
         protected.delete(":communityID", use: withdrawProposal)
         protected.get(":communityID", use: get)
         protected.post(":communityID", "join", use: join)
@@ -266,6 +267,7 @@ struct CommunityController: RouteCollection {
             guidelines: "Be kind, keep spoilers tagged, and stay on topic. Moderators may remove content that breaks the vibe.",
             requiredToGoLive: Self.proposalVoteThreshold
         )
+        community.reviewStatus = "pending"
         try await community.save(on: req.db)
         let communityID = try community.requireID()
 
@@ -280,12 +282,20 @@ struct CommunityController: RouteCollection {
             reason: "Category: \(community.category)\n\n\(description)",
             on: req
         )
+        await ModerationService.notifyAdmins(
+            type: "proposal_review",
+            title: "New community proposal: \(name)",
+            body: "By \(user.displayName) · \(community.category)\n\(description)",
+            communityID: communityID,
+            on: req
+        )
 
         return CommunityProposalDTO(
             id: communityID, name: name, description: description,
             category: community.category, coverColorHex: community.coverColorHex,
             creatorName: user.displayName, votes: 1, required: community.requiredToGoLive,
-            iVoted: true, isMine: true, createdAt: community.createdAt
+            iVoted: true, isMine: true, createdAt: community.createdAt,
+            reviewStatus: community.reviewStatus
         )
     }
 
@@ -327,7 +337,8 @@ struct CommunityController: RouteCollection {
                 required: max(1, proposal.requiredToGoLive),
                 iVoted: mine.contains(id),
                 isMine: proposal.$createdBy.id == userID,
-                createdAt: proposal.createdAt
+                createdAt: proposal.createdAt,
+                reviewStatus: proposal.reviewStatus
             )
         }
         .sorted { $0.votes > $1.votes }
@@ -360,7 +371,8 @@ struct CommunityController: RouteCollection {
             .filter(\.$community.$id == communityID)
             .all()
 
-        if votes.count >= max(1, community.requiredToGoLive) {
+        // Enough votes alone isn't enough — an admin must have approved it too.
+        if votes.count >= max(1, community.requiredToGoLive), community.isReviewApproved {
             try await goLive(community, votes: votes, on: req)
         }
 
@@ -376,8 +388,68 @@ struct CommunityController: RouteCollection {
             required: max(1, community.requiredToGoLive),
             iVoted: votes.contains { $0.$user.id == userID },
             isMine: community.$createdBy.id == userID,
-            createdAt: community.createdAt
+            createdAt: community.createdAt,
+            reviewStatus: community.reviewStatus
         )
+    }
+
+    /// Admin-only: approve or deny a proposed community, with a reason that's relayed
+    /// to the creator's notifications. Deny deletes the proposal outright (votes
+    /// cascade); the creator keeps the decision notification since it stores a plain
+    /// UUID, not a foreign key.
+    @Sendable
+    func reviewProposal(req: Request) async throws -> HTTPStatus {
+        let (community, _, admin) = try await load(req)
+        guard admin.isAdmin == true else {
+            throw Abort(.forbidden, reason: "Only app admins can review proposals")
+        }
+        guard community.status == CommunityStatus.proposed.rawValue else {
+            throw Abort(.badRequest, reason: "Only proposed communities can be reviewed")
+        }
+        let body = try req.content.decode(ReviewProposalRequest.self)
+        let reason = body.reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (3...500).contains(reason.count) else {
+            throw Abort(.badRequest, reason: "Give the creator a reason (3–500 characters).")
+        }
+
+        let communityID = try community.requireID()
+        let creatorID = community.$createdBy.id
+
+        if body.approve {
+            community.reviewStatus = "approved"
+            try await community.save(on: req.db)
+            if let creatorID {
+                await ModerationService.notify(
+                    userID: creatorID,
+                    type: "proposal_decision",
+                    title: "\"\(community.name)\" was approved ✅",
+                    body: "Your community proposal passed review. It goes live as soon as it reaches \(max(1, community.requiredToGoLive)) votes.\n\nModerator note: \(reason)",
+                    communityID: communityID,
+                    on: req
+                )
+            }
+            // If the votes are already there, flip it live right away.
+            let votes = try await CommunityProposalVote.query(on: req.db)
+                .filter(\.$community.$id == communityID)
+                .all()
+            if votes.count >= max(1, community.requiredToGoLive) {
+                try await goLive(community, votes: votes, on: req)
+            }
+        } else {
+            // Notify first — the notification survives the delete (no FK on community_id).
+            if let creatorID {
+                await ModerationService.notify(
+                    userID: creatorID,
+                    type: "proposal_decision",
+                    title: "\"\(community.name)\" wasn't approved",
+                    body: "A moderator reviewed your community proposal and it can't go live.\n\nReason: \(reason)",
+                    communityID: nil,
+                    on: req
+                )
+            }
+            try await community.delete(on: req.db)
+        }
+        return .noContent
     }
 
     /// The proposer can withdraw a proposal that hasn't gone live yet.
@@ -473,6 +545,13 @@ struct CommunityController: RouteCollection {
             reporterLabel: reporter.displayName,
             target: target,
             reason: reason,
+            on: req
+        )
+        await ModerationService.notifyAdmins(
+            type: "community_report",
+            title: "Community reported: \(community.name)",
+            body: "\(reporter.displayName) reported \(target)\n\(reason)",
+            communityID: try community.requireID(),
             on: req
         )
         return .noContent

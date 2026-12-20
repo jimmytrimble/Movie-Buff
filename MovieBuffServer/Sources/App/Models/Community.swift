@@ -36,6 +36,13 @@ final class Community: Model, @unchecked Sendable {
     @Field(key: "member_count") var memberCount: Int
     /// For proposed (user-created) communities: how many members/votes to go live.
     @Field(key: "required_to_go_live") var requiredToGoLive: Int
+    /// Moderation review of a proposal: "pending" | "approved". A denied proposal
+    /// is deleted outright (the creator keeps the decision notification). Only
+    /// "approved" lets a proposal go live — nil counts as pending, so proposals
+    /// that predate this field also wait for review. Irrelevant once live.
+    @OptionalField(key: "review_status") var reviewStatus: String?
+
+    var isReviewApproved: Bool { reviewStatus == "approved" }
     @Children(for: \.$community) var memberships: [CommunityMembership]
     @Timestamp(key: "created_at", on: .create) var createdAt: Date?
     @Timestamp(key: "updated_at", on: .update) var updatedAt: Date?

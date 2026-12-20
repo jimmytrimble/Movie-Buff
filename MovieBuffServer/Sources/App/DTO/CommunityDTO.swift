@@ -58,12 +58,20 @@ struct CommunityProposalDTO: Content {
     let iVoted: Bool
     let isMine: Bool
     let createdAt: Date?
+    /// Moderation review: "pending" | "approved" (nil = pending, predates review).
+    let reviewStatus: String?
 }
 
 struct CreateCommunityProposalRequest: Content {
     let name: String
     let description: String
     let category: String?
+}
+
+/// Admin decision on a proposed community. The reason is relayed to the creator.
+struct ReviewProposalRequest: Content {
+    let approve: Bool
+    let reason: String
 }
 
 struct CommunityReportRequest: Content {

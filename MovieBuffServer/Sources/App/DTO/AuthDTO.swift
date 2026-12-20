@@ -32,6 +32,8 @@ struct UserDTO: Content {
     let interests: [String]
     let services: [String]
     let isPremium: Bool
+    /// App-level moderator (users.is_admin, set directly in the DB).
+    let isAdmin: Bool
     let subscriptionExpiresAt: Date?
     let subscriptionProvider: String?
     let bio: String?
@@ -52,6 +54,7 @@ struct UserDTO: Content {
         self.interests = InterestTags.parse(user.interests)
         self.services = InterestTags.parse(user.services)
         self.isPremium = user.isPremium
+        self.isAdmin = user.isAdmin == true
         self.subscriptionExpiresAt = user.subscriptionExpiresAt
         self.subscriptionProvider = user.subscriptionProvider
         self.bio = user.bio

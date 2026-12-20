@@ -341,6 +341,16 @@ private struct CommunityProposalRow: View {
                         .font(.system(size: 10)).foregroundStyle(Theme.textTertiary)
                         .lineLimit(1)
                 }
+                if proposal.isAwaitingReview {
+                    Label(
+                        proposal.votes >= proposal.required
+                            ? "Goes live after a mod approves it"
+                            : "Awaiting mod approval",
+                        systemImage: "checkmark.shield"
+                    )
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.textTertiary)
+                }
             }
             Spacer(minLength: 8)
             Button(action: onVote) {
@@ -396,7 +406,7 @@ private struct ProposeCommunitySheet: View {
                 Theme.backgroundGradient.ignoresSafeArea()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        Text("Pitch a community you wish existed. It goes live for everyone — with you as its owner — once 5 people vote for it.")
+                        Text("Pitch a community you wish existed. It goes live for everyone — with you as its owner — once 5 people vote for it and a moderator approves it.")
                             .font(.subheadline).foregroundStyle(Theme.textSecondary)
 
                         TextField("", text: $name,

@@ -50,6 +50,31 @@ enum PushService {
         let communityID: String
     }
 
+    struct ModerationPayload: Codable {
+        let type: String        // "community_report" | "proposal_review" | "proposal_decision"
+        let communityID: String?
+    }
+
+    /// Moderation traffic: report alerts and proposal reviews to admins,
+    /// decisions back to creators. Pairs with a stored UserNotification.
+    static func sendModerationAlert(
+        recipientID: User.IDValue,
+        title: String,
+        body: String,
+        type: String,
+        communityID: UUID?,
+        on req: Request
+    ) async {
+        await sendGeneric(
+            to: recipientID,
+            title: title,
+            subtitle: nil,
+            body: body,
+            payload: ModerationPayload(type: type, communityID: communityID?.uuidString),
+            on: req
+        )
+    }
+
     struct SharedListPayload: Codable {
         let type: String        // "shared_list_add"
         let friendID: String

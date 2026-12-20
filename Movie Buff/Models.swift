@@ -9,6 +9,9 @@ nonisolated struct User: Codable, Identifiable, Hashable {
     /// Streaming services the user subscribes to (canonical `StreamingServiceOptions` names).
     var services: [String]?
     let isPremium: Bool?
+    /// App-level moderator; set directly in the server DB. Optional so older
+    /// server responses still decode.
+    let isAdmin: Bool?
     let subscriptionExpiresAt: Date?
     let subscriptionProvider: String?
     var bio: String?
@@ -83,6 +86,10 @@ nonisolated struct CommunityProposalDTO: Codable, Identifiable, Hashable {
     let iVoted: Bool
     let isMine: Bool
     let createdAt: Date?
+    /// Moderation review: "pending" | "approved". nil = pending (or older server).
+    let reviewStatus: String?
+
+    var isAwaitingReview: Bool { reviewStatus != "approved" }
 }
 
 nonisolated struct CreateCommunityProposalRequest: Codable {
@@ -94,6 +101,27 @@ nonisolated struct CreateCommunityProposalRequest: Codable {
 /// Starting an open-join watch party inside a community.
 nonisolated struct CreateCommunityPartyRequest: Codable {
     let genre: String?
+}
+
+// MARK: - Moderation / notifications
+
+/// A persistent in-app notification (moderation alerts to admins, proposal
+/// decisions back to creators).
+nonisolated struct UserNotificationDTO: Codable, Identifiable, Hashable {
+    let id: UUID
+    /// "community_report" | "proposal_review" | "proposal_decision"
+    let type: String
+    let title: String
+    let body: String
+    let communityID: UUID?
+    let isRead: Bool
+    let createdAt: Date?
+}
+
+/// Admin decision on a proposed community; the reason reaches the creator.
+nonisolated struct ReviewProposalRequest: Codable {
+    let approve: Bool
+    let reason: String
 }
 
 // MARK: - Audio rooms

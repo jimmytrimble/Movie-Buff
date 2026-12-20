@@ -6,9 +6,12 @@ final class NotificationsStore {
     var shares: [SharedMovieDTO] = []
     var friends: [FriendDTO] = []
     var watchParties: [WatchPartyDTO] = []
+    /// Persistent server notifications: moderation alerts + proposal decisions.
+    var appNotifications: [UserNotificationDTO] = []
     var isLoadingShares = false
     private var storedUnreadCount: Int?
     private let partyService = WatchPartyService()
+    private let notificationService = NotificationService()
 
     func refreshWatchParties() async {
         if let loaded = try? await partyService.listPending() { watchParties = loaded }
@@ -33,9 +36,13 @@ final class NotificationsStore {
     }
     var watchPartyInviteCount: Int { watchPartyInvites.count }
 
-    /// Total count shown on the bell: friend requests + party invites + unread shares.
+    /// Unread moderation / decision notifications.
+    var appUnreadCount: Int { appNotifications.filter { !$0.isRead }.count }
+
+    /// Total count shown on the bell: friend requests + party invites + unread
+    /// shares + unread app notifications.
     var totalNotificationCount: Int {
-        incomingRequestCount + watchPartyInviteCount + unreadCount
+        incomingRequestCount + watchPartyInviteCount + unreadCount + appUnreadCount
     }
 
     private let service = FriendService()
@@ -46,10 +53,30 @@ final class NotificationsStore {
         async let friendsTask: [FriendDTO]? = { try? await service.list() }()
         async let countTask: Int? = { try? await service.unreadCount() }()
         async let partiesTask: [WatchPartyDTO]? = { try? await partyService.listPending() }()
-        let (loadedFriends, count, loadedParties) = await (friendsTask, countTask, partiesTask)
+        async let appTask: [UserNotificationDTO]? = { [notificationService] in
+            try? await notificationService.notifications()
+        }()
+        let (loadedFriends, count, loadedParties, loadedApp) =
+            await (friendsTask, countTask, partiesTask, appTask)
         if let loadedFriends { friends = loadedFriends }
         if let count { storedUnreadCount = count }
         if let loadedParties { watchParties = loadedParties }
+        if let loadedApp { appNotifications = loadedApp }
+    }
+
+    func markAppNotificationRead(_ id: UUID) async {
+        guard let idx = appNotifications.firstIndex(where: { $0.id == id }),
+              !appNotifications[idx].isRead else { return }
+        try? await notificationService.markRead(id)
+        let old = appNotifications[idx]
+        appNotifications[idx] = UserNotificationDTO(
+            id: old.id, type: old.type, title: old.title, body: old.body,
+            communityID: old.communityID, isRead: true, createdAt: old.createdAt
+        )
+    }
+
+    func removeAppNotification(_ id: UUID) {
+        appNotifications.removeAll { $0.id == id }
     }
 
     func refreshShares() async {
@@ -809,6 +836,7 @@ struct NotificationsInboxView: View {
     @State private var navImdbID: String?
     @State private var activeParty: WatchPartyDTO?
     @State private var errorMessage: String?
+    @State private var reviewTarget: ProposalReviewTarget?
 
     private let friendService = FriendService()
 
@@ -816,6 +844,7 @@ struct NotificationsInboxView: View {
         notifications.incomingRequests.isEmpty
             && notifications.watchParties.isEmpty
             && notifications.shares.isEmpty
+            && notifications.appNotifications.isEmpty
     }
 
     var body: some View {
@@ -831,6 +860,7 @@ struct NotificationsInboxView: View {
                             if let errorMessage {
                                 Text(errorMessage).font(.footnote).foregroundStyle(Theme.textSecondary)
                             }
+                            if !notifications.appNotifications.isEmpty { appNotificationsSection }
                             if !notifications.incomingRequests.isEmpty { requestsSection }
                             if !notifications.watchParties.isEmpty { partiesSection }
                             if !notifications.shares.isEmpty { sharesSection }
@@ -863,6 +893,12 @@ struct NotificationsInboxView: View {
                     WatchPartyRootView(party: party, currentUserID: uid)
                 }
             }
+            .sheet(item: $reviewTarget) { target in
+                ProposalReviewSheet(target: target) { notificationID in
+                    await notifications.markAppNotificationRead(notificationID)
+                }
+                .presentationDetents([.medium])
+            }
             .task {
                 await notifications.refresh()
                 await notifications.refreshShares()
@@ -890,6 +926,26 @@ struct NotificationsInboxView: View {
     @ViewBuilder
     private func sectionHeader(_ title: String, count: Int) -> some View {
         SectionHeader(title, count: count)
+    }
+
+    private var appNotificationsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader("Updates", count: notifications.appUnreadCount > 0 ? notifications.appUnreadCount : nil)
+            ForEach(notifications.appNotifications) { notification in
+                AppNotificationRow(
+                    notification: notification,
+                    showReviewActions: auth.user?.isAdmin == true
+                        && notification.type == "proposal_review"
+                        && notification.communityID != nil,
+                    onTap: {
+                        Task { await notifications.markAppNotificationRead(notification.id) }
+                    },
+                    onReview: { approve in
+                        reviewTarget = ProposalReviewTarget(notification: notification, approve: approve)
+                    }
+                )
+            }
+        }
     }
 
     private var requestsSection: some View {
@@ -950,6 +1006,184 @@ struct NotificationsInboxView: View {
             await notifications.refreshFriends()
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - Moderation / app notifications
+
+struct ProposalReviewTarget: Identifiable {
+    let notification: UserNotificationDTO
+    let approve: Bool
+    var id: UUID { notification.id }
+}
+
+private struct AppNotificationRow: View {
+    let notification: UserNotificationDTO
+    let showReviewActions: Bool
+    let onTap: () -> Void
+    let onReview: (Bool) -> Void
+
+    private var icon: String {
+        switch notification.type {
+        case "community_report": return "flag.fill"
+        case "proposal_review":  return "doc.text.magnifyingglass"
+        case "proposal_decision": return "checkmark.seal.fill"
+        default: return "bell.fill"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button(action: onTap) {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: icon)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 36, height: 36)
+                        .background(Theme.surface, in: Circle())
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            if !notification.isRead {
+                                Circle().fill(Theme.accent).frame(width: 7, height: 7)
+                            }
+                            Text(notification.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.textPrimary)
+                                .multilineTextAlignment(.leading)
+                        }
+                        Text(notification.body)
+                            .font(.caption)
+                            .foregroundStyle(Theme.textSecondary)
+                            .lineLimit(4)
+                            .multilineTextAlignment(.leading)
+                        if let date = notification.createdAt {
+                            Text(date.formatted(.relative(presentation: .named)))
+                                .font(.caption2)
+                                .foregroundStyle(Theme.textTertiary)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .buttonStyle(.plain)
+
+            if showReviewActions {
+                HStack(spacing: 10) {
+                    Button { onReview(true) } label: {
+                        Label("Approve", systemImage: "checkmark")
+                            .font(.footnote.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.accent)
+
+                    Button(role: .destructive) { onReview(false) } label: {
+                        Label("Deny", systemImage: "xmark")
+                            .font(.footnote.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .padding(.leading, 48)
+            }
+        }
+        .padding(12)
+        .cardStyle()
+    }
+}
+
+/// Admin sheet to approve/deny a community proposal with a reason that's
+/// relayed to the creator's notifications.
+private struct ProposalReviewSheet: View {
+    let target: ProposalReviewTarget
+    let onDone: (UUID) async -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var reason = ""
+    @State private var isSubmitting = false
+
+    private let communityService = CommunityService()
+
+    private var trimmedReason: String {
+        reason.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    private var canSubmit: Bool {
+        (3...500).contains(trimmedReason.count) && !isSubmitting
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.backgroundGradient.ignoresSafeArea()
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(target.notification.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text(target.approve
+                         ? "Your note goes to the creator with the approval."
+                         : "Denying removes the proposal. The creator sees your reason, so keep it clear and kind.")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+
+                    TextField("Reason for the creator…", text: $reason, axis: .vertical)
+                        .lineLimit(4...8)
+                        .padding(12)
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+                        .foregroundStyle(Theme.textPrimary)
+
+                    Button {
+                        Task { await submit() }
+                    } label: {
+                        if isSubmitting {
+                            ProgressView().frame(maxWidth: .infinity)
+                        } else {
+                            Text(target.approve ? "Approve Proposal" : "Deny Proposal")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(target.approve ? Theme.accent : .red)
+                    .disabled(!canSubmit)
+
+                    Spacer()
+                }
+                .padding()
+            }
+            .navigationTitle(target.approve ? "Approve" : "Deny")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .foregroundStyle(Theme.accent)
+                }
+            }
+        }
+    }
+
+    private func submit() async {
+        guard let communityID = target.notification.communityID else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            try await communityService.reviewProposal(
+                communityID, approve: target.approve, reason: trimmedReason
+            )
+            Haptics.success()
+            Toasts.shared.show(
+                target.approve
+                    ? "Approved — it goes live once the votes are in."
+                    : "Proposal denied. The creator has been told why.",
+                icon: target.approve ? "checkmark.seal" : "hand.raised"
+            )
+            await onDone(target.notification.id)
+            dismiss()
+        } catch {
+            Toasts.shared.showError(error)
         }
     }
 }

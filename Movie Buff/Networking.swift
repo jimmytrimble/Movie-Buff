@@ -1066,4 +1066,36 @@ final class CommunityService {
             path: "/communities/\(id.uuidString)", method: "DELETE", authorized: true
         )
     }
+
+    /// Admin-only: approve or deny a proposed community with a reason.
+    func reviewProposal(_ id: UUID, approve: Bool, reason: String) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/communities/\(id.uuidString)/review",
+            method: "POST",
+            body: ReviewProposalRequest(approve: approve, reason: reason),
+            authorized: true
+        )
+    }
+}
+
+// MARK: - Persistent in-app notifications
+
+struct NotificationService {
+    let client = APIClient.shared
+
+    func notifications() async throws -> [UserNotificationDTO] {
+        try await client.request(path: "/me/notifications", authorized: true)
+    }
+
+    func markRead(_ id: UUID) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/me/notifications/\(id.uuidString)/read", method: "POST", authorized: true
+        )
+    }
+
+    func markAllRead() async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/me/notifications/read-all", method: "POST", authorized: true
+        )
+    }
 }

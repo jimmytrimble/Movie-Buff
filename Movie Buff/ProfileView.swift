@@ -89,6 +89,14 @@ struct ProfileToolbarButton: View {
 
 // MARK: - Signed-in user's own profile
 
+/// Value-based routes for ProfileView's toolbar pushes. Closure-based
+/// NavigationLinks must not be mixed with value-based destinations in the same
+/// stack — on iOS 26 that cancels pushes mid-transition and can hang navigation.
+nonisolated enum ProfileRoute: Hashable {
+    case friends
+    case settings
+}
+
 struct ProfileView: View {
     @Environment(AuthStore.self) private var auth
     @Environment(NotificationsStore.self) private var notifications
@@ -154,9 +162,7 @@ struct ProfileView: View {
                         .foregroundStyle(Theme.accent)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink {
-                        FriendsView()
-                    } label: {
+                    NavigationLink(value: ProfileRoute.friends) {
                         ZStack(alignment: .topTrailing) {
                             Image(systemName: "person.2.fill")
                                 .foregroundStyle(Theme.accent)
@@ -178,9 +184,7 @@ struct ProfileView: View {
                                 .fontWeight(isEditing ? .semibold : .regular)
                                 .foregroundStyle(Theme.accent)
                         }
-                        NavigationLink {
-                            AccountSettingsView()
-                        } label: {
+                        NavigationLink(value: ProfileRoute.settings) {
                             Image(systemName: "gearshape.fill")
                                 .foregroundStyle(Theme.accent)
                         }
@@ -189,6 +193,12 @@ struct ProfileView: View {
             }
             .navigationDestination(for: MovieSummary.self) { movie in
                 MovieDetailView(imdbID: movie.imdbID)
+            }
+            .navigationDestination(for: ProfileRoute.self) { route in
+                switch route {
+                case .friends: FriendsView()
+                case .settings: AccountSettingsView()
+                }
             }
             .task { await load() }
             .fullScreenCover(isPresented: $showingWrapped) {

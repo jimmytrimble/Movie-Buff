@@ -1,5 +1,11 @@
 import SwiftUI
 
+/// Navigation value for pushing the shared watchlist from a friend's profile.
+nonisolated struct SharedListRoute: Hashable {
+    let friendID: UUID
+    let friendName: String
+}
+
 /// "Our List" — a watchlist shared between the current user and one friend.
 /// Either person can add or remove; additions ping the other side with a push.
 struct SharedWatchlistView: View {
