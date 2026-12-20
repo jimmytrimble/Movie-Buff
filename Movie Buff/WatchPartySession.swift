@@ -186,7 +186,7 @@ struct WatchPartyLobbyView: View {
         VStack(spacing: 10) {
             ForEach(party.inPlayParticipants) { p in
                 HStack(spacing: 12) {
-                    PartyAvatarView(label: p.displayLabel)
+                    ProfileAvatar(imageData: p.user.avatarImageData, label: p.displayLabel, size: 40)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text(p.displayLabel)

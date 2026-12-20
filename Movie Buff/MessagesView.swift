@@ -139,9 +139,9 @@ struct MessagesView: View {
 
     private var messagesContent: some View {
         ScrollView {
-            LazyVStack(spacing: 0) {
-                searchBar.padding(.bottom, 10)
-                filterChips.padding(.bottom, 4)
+            LazyVStack(spacing: 10) {
+                searchBar
+                filterChips.padding(.bottom, 2)
 
                 ForEach(filteredConversations) { convo in
                     NavigationLink(value: convo.user) {
@@ -152,7 +152,7 @@ struct MessagesView: View {
 
                 if !suggestions.isEmpty {
                     SectionHeader("Suggested")
-                        .padding(.top, 18).padding(.bottom, 2)
+                        .padding(.top, 12)
                     ForEach(suggestions) { friend in
                         NavigationLink(value: friend.user) {
                             suggestionRow(friend)
@@ -162,11 +162,14 @@ struct MessagesView: View {
                 }
 
                 if filteredConversations.isEmpty && suggestions.isEmpty {
-                    Text("No matches for “\(searchText)”.")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.textTertiary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 48)
+                    EmptyStateView(
+                        icon: "magnifyingglass",
+                        title: "No matches",
+                        message: searchQuery.isEmpty
+                            ? "Nothing here yet — start a new conversation."
+                            : "Nobody matches “\(searchText)”."
+                    )
+                    .padding(.top, 24)
                 }
             }
             .padding(.horizontal)
@@ -219,7 +222,7 @@ struct MessagesView: View {
 
     private func suggestionRow(_ friend: FriendDTO) -> some View {
         HStack(spacing: 12) {
-            ProfileAvatar(imageData: friend.user.avatarImageData, label: friend.displayLabel, size: 44)
+            RingedAvatar(imageData: friend.user.avatarImageData, label: friend.displayLabel, size: 46)
             VStack(alignment: .leading, spacing: 2) {
                 Text(friend.displayLabel)
                     .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
@@ -229,7 +232,8 @@ struct MessagesView: View {
             Spacer()
             Text("Message").goldCapsule(horizontal: 14, vertical: 7)
         }
-        .flatListRow(inset: 56)
+        .padding(12)
+        .cardStyle(cornerRadius: 16)
     }
 
     private func loadFriends() async {
@@ -258,23 +262,31 @@ private struct ConversationRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            ProfileAvatar(imageData: conversation.user.avatarImageData,
-                          label: conversation.user.displayLabel, size: 44)
+            RingedAvatar(imageData: conversation.user.avatarImageData,
+                         label: conversation.user.displayLabel, size: 46)
             VStack(alignment: .leading, spacing: 3) {
                 Text(conversation.user.displayLabel)
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
+                    .font(.subheadline.weight(conversation.unreadCount > 0 ? .bold : .semibold))
+                    .foregroundStyle(Theme.textPrimary)
                 Text(preview)
-                    .font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                    .font(.caption)
+                    .foregroundStyle(conversation.unreadCount > 0 ? Theme.textPrimary : Theme.textSecondary)
+                    .lineLimit(1)
             }
             Spacer()
             if conversation.unreadCount > 0 {
                 Text("\(conversation.unreadCount)")
                     .font(.caption2.weight(.bold)).foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(Theme.accent, in: Capsule())
+                    .background(Theme.accentGradient, in: Capsule())
+            } else {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.textTertiary)
             }
         }
-        .flatListRow(inset: 56)
+        .padding(12)
+        .cardStyle(cornerRadius: 16)
     }
 }
 
@@ -301,18 +313,22 @@ private struct NewMessageSheet: View {
                     )
                 } else {
                     ScrollView {
-                        LazyVStack(spacing: 0) {
+                        LazyVStack(spacing: 10) {
                             ForEach(accepted) { friend in
                                 NavigationLink(value: friend.user) {
                                     HStack(spacing: 12) {
-                                        ProfileAvatar(imageData: friend.user.avatarImageData,
-                                                      label: friend.displayLabel, size: 40)
-                                        Text(friend.displayLabel).foregroundStyle(Theme.textPrimary)
+                                        RingedAvatar(imageData: friend.user.avatarImageData,
+                                                     label: friend.displayLabel, size: 42)
+                                        Text(friend.displayLabel)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(Theme.textPrimary)
                                         Spacer()
                                         Image(systemName: "chevron.right")
-                                            .font(.footnote).foregroundStyle(Theme.textTertiary)
+                                            .font(.footnote.weight(.semibold))
+                                            .foregroundStyle(Theme.textTertiary)
                                     }
-                                    .flatListRow()
+                                    .padding(12)
+                                    .cardStyle(cornerRadius: 16)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -350,7 +366,7 @@ struct ChatView: View {
     @State private var messages: [MessageDTO] = []
     @State private var draft = ""
     @State private var isSending = false
-    @State private var errorMessage: String?
+    @State private var hasLoaded = false
     @State private var showingMoviePicker = false
     @State private var showingBlock = false
     @State private var showingReport = false
@@ -364,6 +380,9 @@ struct ChatView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 10) {
+                            if hasLoaded && messages.isEmpty {
+                                threadEmptyState
+                            }
                             ForEach(messages) { message in
                                 MessageBubble(message: message).id(message.id)
                             }
@@ -385,6 +404,16 @@ struct ChatView: View {
         .toolbarBackground(Theme.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                HStack(spacing: 8) {
+                    ProfileAvatar(imageData: otherUser.avatarImageData,
+                                  label: otherUser.displayLabel, size: 28)
+                    Text(otherUser.displayLabel)
+                        .font(.headline)
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     NavigationLink {
@@ -435,12 +464,18 @@ struct ChatView: View {
                 draft = ""
                 Task { await send(body: text, movie: nil) }
             } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.title)
-                    .foregroundStyle(canSend ? Theme.accent : .white.opacity(0.25))
+                Image(systemName: "arrow.up")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(canSend ? Theme.onAccent : Theme.textTertiary)
+                    .frame(width: 34, height: 34)
+                    .background(
+                        canSend ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(Theme.fill),
+                        in: Circle()
+                    )
             }
             .buttonStyle(.plain)
             .disabled(!canSend || isSending)
+            .animation(.snappy(duration: 0.15), value: canSend)
         }
         .padding(12)
         .background(Theme.background)
@@ -450,11 +485,28 @@ struct ChatView: View {
         !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private var threadEmptyState: some View {
+        VStack(spacing: 10) {
+            RingedAvatar(imageData: otherUser.avatarImageData,
+                         label: otherUser.displayLabel, size: 72, ringWidth: 3)
+            Text(otherUser.displayLabel)
+                .font(.headline)
+                .foregroundStyle(Theme.textPrimary)
+            Text("Say hi, or send a movie you think they'd love.")
+                .font(.footnote)
+                .foregroundStyle(Theme.textSecondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 36)
+    }
+
     private func load() async {
         do {
             messages = try await service.thread(userID: otherUser.id)
+            hasLoaded = true
         } catch {
-            errorMessage = error.localizedDescription
+            Toasts.shared.showError(error)
         }
     }
 
@@ -470,7 +522,7 @@ struct ChatView: View {
             }
             Haptics.light()
         } catch {
-            errorMessage = error.localizedDescription
+            Toasts.shared.showError(error)
             if let trimmed, movie == nil { draft = trimmed }  // restore on failure
         }
     }
@@ -494,13 +546,14 @@ private struct MessageBubble: View {
                 if let body = message.body, !body.isEmpty {
                     Text(body)
                         .font(.subheadline)
-                        .foregroundStyle(message.isMine ? .black : .white)
+                        .foregroundStyle(message.isMine ? Theme.onAccent : Theme.textPrimary)
                 }
             }
-            .padding(10)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
             .background(
-                message.isMine ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.surface),
-                in: RoundedRectangle(cornerRadius: 14)
+                message.isMine ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(Theme.surface),
+                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
             )
             if !message.isMine { Spacer(minLength: 40) }
         }
@@ -519,10 +572,12 @@ private struct MessageBubble: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(movie.title)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(message.isMine ? .black : .white)
+                    .foregroundStyle(message.isMine ? Theme.onAccent : Theme.textPrimary)
                     .lineLimit(2)
                 if let year = movie.year, year != "N/A" {
-                    Text(year).font(.caption2).foregroundStyle(message.isMine ? .black.opacity(0.7) : .white.opacity(0.6))
+                    Text(year)
+                        .font(.caption2)
+                        .foregroundStyle((message.isMine ? Theme.onAccent : Theme.textPrimary).opacity(0.7))
                 }
             }
             .frame(maxWidth: 160, alignment: .leading)
@@ -546,7 +601,7 @@ private struct MoviePickerSheet: View {
             ZStack {
                 Theme.backgroundGradient.ignoresSafeArea()
                 ScrollView {
-                    LazyVStack(spacing: 0) {
+                    LazyVStack(spacing: 10) {
                         ForEach(results) { movie in
                             Button {
                                 onPick(MessageMovieDTO(
@@ -566,8 +621,12 @@ private struct MoviePickerSheet: View {
                                         }
                                     }
                                     Spacer()
+                                    Image(systemName: "paperplane.fill")
+                                        .font(.footnote)
+                                        .foregroundStyle(Theme.gold)
                                 }
-                                .flatListRow(inset: 56)
+                                .padding(10)
+                                .cardStyle(cornerRadius: 14)
                             }
                             .buttonStyle(.plain)
                         }

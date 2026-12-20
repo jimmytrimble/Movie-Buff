@@ -255,19 +255,11 @@ struct CommunityChatView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "bubble.left.and.bubble.right")
-                .font(.system(size: 44))
-                .foregroundStyle(Theme.gold.opacity(0.6))
-            Text("It's quiet in here")
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(Theme.textPrimary)
-            Text("Say something about last night's watch — the whole community can join in.")
-                .font(.caption)
-                .foregroundStyle(Theme.textSecondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 40)
-        }
+        EmptyStateView(
+            icon: "bubble.left.and.bubble.right",
+            title: "It's quiet in here",
+            message: "Say something about last night's watch — the whole community can join in."
+        )
     }
 
     private func isMine(_ message: CommunityMessageDTO) -> Bool {
@@ -287,8 +279,13 @@ struct CommunityChatView: View {
 
     private func bubble(_ message: CommunityMessageDTO) -> some View {
         let mine = isMine(message)
-        return HStack {
+        return HStack(alignment: .bottom, spacing: 8) {
             if mine { Spacer(minLength: 48) }
+            if !mine {
+                // No avatar data on chat messages — initials bubble keeps the
+                // room feeling peopled without extra fetches.
+                InitialAvatar(label: message.authorName, size: 26, singleInitial: true)
+            }
             VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
                 if !mine {
                     Text(message.authorName)

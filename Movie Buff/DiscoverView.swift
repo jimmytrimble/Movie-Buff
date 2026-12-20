@@ -168,31 +168,27 @@ struct DiscoverView: View {
     }
 
     private var thinkingState: some View {
-        VStack(spacing: 12) {
-            ProgressView().tint(Theme.accent)
+        VStack(spacing: 14) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 34, weight: .semibold))
+                .foregroundStyle(Theme.gold)
+                .symbolEffect(.pulse, options: .repeating)
             Text("Reading your description…")
-                .font(.footnote).foregroundStyle(Theme.textSecondary)
+                .font(.footnote.weight(.semibold)).foregroundStyle(Theme.textPrimary)
+            Text("Matching it against everything on film, right on your device.")
+                .font(.caption).foregroundStyle(Theme.textSecondary)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 40)
     }
 
     private var emptyResults: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "questionmark.film")
-                .font(.system(size: 48))
-                .foregroundStyle(Theme.textTertiary)
-            Text("No matches found")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Theme.textPrimary)
-            Text("Try adding a detail — a character, a scene, the vibe, or the era.")
-                .font(.caption)
-                .foregroundStyle(Theme.textSecondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 36)
+        EmptyStateView(
+            icon: "questionmark.film",
+            title: "No matches found",
+            message: "Try adding a detail — a character, a scene, the vibe, or the era."
+        )
+        .padding(.top, 12)
     }
 
     private var resultsGrid: some View {
@@ -338,15 +334,20 @@ private struct FlowChips: View {
     var body: some View {
         FlexibleWrap(items: items, spacing: 8) { item in
             Button { onTap(item) } label: {
-                Text(item)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(Theme.textPrimary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Theme.fill, in: Capsule())
-                    .overlay(Capsule().stroke(Theme.divider, lineWidth: 1))
+                HStack(spacing: 5) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Theme.gold)
+                    Text(item)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Theme.textPrimary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Theme.surface, in: Capsule())
+                .overlay(Capsule().stroke(Theme.gold.opacity(0.25), lineWidth: 1))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
         }
     }
 }

@@ -54,9 +54,21 @@ struct CommunityDetailView: View {
                 }
                 section(title: "About") {
                     Text(current.description).font(.subheadline).foregroundStyle(Theme.textPrimary)
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .cardStyle(cornerRadius: 14)
                 }
                 section(title: "Community guidelines") {
-                    Text(current.guidelines).font(.caption).foregroundStyle(Theme.textSecondary)
+                    Label {
+                        Text(current.guidelines).font(.caption).foregroundStyle(Theme.textSecondary)
+                    } icon: {
+                        Image(systemName: "checkmark.shield.fill")
+                            .foregroundStyle(Theme.gold)
+                            .symbolRenderingMode(.hierarchical)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .cardStyle(cornerRadius: 14)
                 }
                 if !current.isMember {
                     comingSoon
@@ -144,8 +156,10 @@ struct CommunityDetailView: View {
         section(title: "Premiere nights") {
             VStack(alignment: .leading, spacing: 10) {
                 if events.isEmpty {
-                    Text("Pick a night, pick a movie, and press play together — audio rooms make it a party.")
-                        .font(.caption).foregroundStyle(Theme.textSecondary)
+                    sectionEmptyCard(
+                        icon: "calendar.badge.plus",
+                        text: "Pick a night, pick a movie, and press play together — audio rooms make it a party."
+                    )
                 } else {
                     ForEach(events) { event in
                         PremiereEventRow(
@@ -156,11 +170,7 @@ struct CommunityDetailView: View {
                     }
                 }
                 Button { showingPlanEvent = true } label: {
-                    Label("Plan a premiere night", systemImage: "calendar.badge.plus")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity).padding(.vertical, 11)
-                        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .foregroundStyle(Theme.textPrimary)
+                    sectionCTALabel("Plan a premiere night", icon: "calendar.badge.plus")
                 }
                 .buttonStyle(PressableButtonStyle())
             }
@@ -214,8 +224,10 @@ struct CommunityDetailView: View {
         section(title: "Watch parties") {
             VStack(alignment: .leading, spacing: 10) {
                 if parties.isEmpty {
-                    Text("Can't pick a movie? Start an open party — any member can hop in and swipe until you all match.")
-                        .font(.caption).foregroundStyle(Theme.textSecondary)
+                    sectionEmptyCard(
+                        icon: "popcorn.fill",
+                        text: "Can't pick a movie? Start an open party — any member can hop in and swipe until you all match."
+                    )
                 } else {
                     ForEach(parties) { party in
                         communityPartyRow(party)
@@ -223,13 +235,15 @@ struct CommunityDetailView: View {
                 }
                 Button { startCommunityParty() } label: {
                     Group {
-                        if isPartyWorking { ProgressView().tint(Theme.textPrimary) }
-                        else { Label("Start a watch party", systemImage: "popcorn.fill") }
+                        if isPartyWorking {
+                            ProgressView().tint(Theme.gold)
+                                .frame(maxWidth: .infinity).padding(.vertical, 11)
+                                .background(Theme.gold.opacity(0.12),
+                                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        } else {
+                            sectionCTALabel("Start a watch party", icon: "popcorn.fill")
+                        }
                     }
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity).padding(.vertical, 11)
-                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .foregroundStyle(Theme.textPrimary)
                 }
                 .buttonStyle(PressableButtonStyle())
                 .disabled(isPartyWorking)
@@ -242,10 +256,7 @@ struct CommunityDetailView: View {
         let swiping = party.readyParticipants.count
         return Button { openOrJoinParty(party, iAmIn: iAmIn) } label: {
             HStack(spacing: 12) {
-                ZStack {
-                    Circle().fill(Theme.accentGradient).frame(width: 40, height: 40)
-                    Image(systemName: "popcorn.fill").font(.headline).foregroundStyle(Theme.onAccent)
-                }
+                RingedAvatar(imageData: party.host.avatarImageData, label: party.hostLabel, size: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(party.hostLabel)'s party")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
@@ -264,7 +275,8 @@ struct CommunityDetailView: View {
                                     in: Capsule())
                 }
             }
-            .flatListRow(inset: 0)
+            .padding(12)
+            .cardStyle(cornerRadius: 14)
         }
         .buttonStyle(.plain)
         .disabled(isPartyWorking || (party.statusEnum == .matched && !iAmIn))
@@ -328,15 +340,19 @@ struct CommunityDetailView: View {
         section(title: "Live audio rooms") {
             VStack(alignment: .leading, spacing: 10) {
                 if rooms.isEmpty {
-                    Text("No rooms are live right now. Start one to talk and watch together.")
-                        .font(.caption).foregroundStyle(Theme.textSecondary)
+                    sectionEmptyCard(
+                        icon: "mic.fill",
+                        text: "No rooms are live right now. Start one to talk and watch together."
+                    )
                 } else {
                     ForEach(rooms) { room in
                         Button { startJoin(room) } label: {
                             HStack(spacing: 12) {
                                 ZStack {
                                     Circle().fill(Theme.accentGradient).frame(width: 40, height: 40)
-                                    Image(systemName: "waveform").font(.headline).foregroundStyle(Theme.onAccent)
+                                    Image(systemName: "waveform")
+                                        .font(.headline).foregroundStyle(Theme.onAccent)
+                                        .symbolEffect(.variableColor.iterative, options: .repeating)
                                 }
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(room.title).font(.subheadline.weight(.semibold))
@@ -347,17 +363,14 @@ struct CommunityDetailView: View {
                                 Label("LIVE", systemImage: "dot.radiowaves.left.and.right")
                                     .font(.caption2.weight(.bold)).foregroundStyle(Theme.accent)
                             }
-                            .flatListRow(inset: 0)
+                            .padding(12)
+                            .cardStyle(cornerRadius: 14)
                         }
                         .buttonStyle(.plain)
                     }
                 }
                 Button { startCreateRoom() } label: {
-                    Label("Start a room", systemImage: "mic.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity).padding(.vertical, 11)
-                        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .foregroundStyle(Theme.textPrimary)
+                    sectionCTALabel("Start a room", icon: "mic.fill")
                 }
                 .buttonStyle(PressableButtonStyle())
             }
@@ -463,6 +476,34 @@ struct CommunityDetailView: View {
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Friendly inline empty state for a member section — an icon chip + pitch,
+    /// carded so the section doesn't collapse into a bare caption.
+    private func sectionEmptyCard(icon: String, text: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Theme.gold)
+                .frame(width: 36, height: 36)
+                .background(Theme.gold.opacity(0.12), in: Circle())
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle(cornerRadius: 14)
+    }
+
+    /// Gold-tinted secondary CTA used by the member sections.
+    private func sectionCTALabel(_ title: String, icon: String) -> some View {
+        Label(title, systemImage: icon)
+            .font(.subheadline.weight(.semibold))
+            .frame(maxWidth: .infinity).padding(.vertical, 11)
+            .background(Theme.gold.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .foregroundStyle(Theme.gold)
     }
 
     private func refresh() async {

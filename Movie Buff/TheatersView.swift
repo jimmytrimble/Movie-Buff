@@ -86,8 +86,19 @@ struct TheatersView: View {
                 .buttonStyle(PressableButtonStyle())
             }
             if proposals.isEmpty {
-                Text("Dreaming of a community we don't have yet? Propose it — it goes live once 5 people vote for it.")
-                    .font(.caption).foregroundStyle(Theme.textSecondary)
+                HStack(spacing: 10) {
+                    Image(systemName: "lightbulb.fill")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Theme.gold)
+                        .frame(width: 36, height: 36)
+                        .background(Theme.gold.opacity(0.12), in: Circle())
+                    Text("Dreaming of a community we don't have yet? Propose it — it goes live once 5 people vote for it.")
+                        .font(.caption).foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .cardStyle(cornerRadius: 14)
             } else {
                 ForEach(proposals) { proposal in
                     CommunityProposalRow(
@@ -151,10 +162,9 @@ struct TheatersView: View {
                     proposalsSection
                 }
 
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 10) {
                     SectionHeader(searchText.isEmpty ? "All communities" : "Results",
                                   count: filteredAll.count)
-                        .padding(.bottom, 4)
                     if isLoading && all.isEmpty {
                         ListRowSkeleton(rows: 6)
                     } else {
@@ -168,11 +178,12 @@ struct TheatersView: View {
                 }
 
                 if let errorMessage, filteredAll.isEmpty {
-                    Label(errorMessage, systemImage: "wifi.exclamationmark")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 24)
+                    EmptyStateView(
+                        icon: "wifi.exclamationmark",
+                        title: "Couldn't load communities",
+                        message: errorMessage
+                    )
+                    .padding(.top, 12)
                 }
             }
             .padding()
@@ -287,11 +298,21 @@ private struct CommunityRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            CommunityCoverBackground(community: community, iconSize: 18)
-                .frame(width: 44, height: 44)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(community.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
+            CommunityCoverBackground(community: community, iconSize: 24)
+                .frame(width: 60, height: 60)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Text(community.name)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    if community.isOfficial {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.caption2)
+                            .foregroundStyle(Theme.gold)
+                    }
+                }
                 Text("\(community.category) · \(community.memberCount) member\(community.memberCount == 1 ? "" : "s")")
                     .font(.caption).foregroundStyle(Theme.textSecondary)
             }
@@ -306,7 +327,8 @@ private struct CommunityRow: View {
                     .foregroundStyle(Theme.textTertiary)
             }
         }
-        .flatListRow(inset: 56)
+        .padding(10)
+        .cardStyle(cornerRadius: 16)
     }
 }
 

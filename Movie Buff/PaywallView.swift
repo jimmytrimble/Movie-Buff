@@ -69,7 +69,6 @@ struct PaywallView: View {
             }
             .task { await subscriptions.loadProducts() }
         }
-        .preferredColorScheme(.dark)
     }
 
     private var heroBadge: some View {
@@ -97,7 +96,8 @@ struct PaywallView: View {
             featureRow(icon: "bubble.left.and.bubble.right.fill", title: "Comments", subtitle: "Join the conversation on every movie.")
         }
         .padding(20)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle(cornerRadius: 16)
         .padding(.horizontal, 24)
     }
 
@@ -141,7 +141,7 @@ struct PaywallView: View {
             HStack(spacing: 12) {
                 Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
                     .font(.title3)
-                    .foregroundStyle(isSelected ? Theme.gold : .white.opacity(0.3))
+                    .foregroundStyle(isSelected ? Theme.gold : Theme.textTertiary)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
                         Text(plan.planName).font(.headline).foregroundStyle(Theme.textPrimary)
@@ -166,12 +166,13 @@ struct PaywallView: View {
                 Spacer()
             }
             .padding(14)
-            .background(isSelected ? Theme.accent.opacity(0.15) : Theme.surface,
-                        in: RoundedRectangle(cornerRadius: 14))
+            .background(isSelected ? Theme.gold.opacity(0.12) : Theme.surface,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .stroke(isSelected ? Theme.gold : Theme.divider, lineWidth: isSelected ? 2 : 1)
             )
+            .shadow(color: isSelected ? Theme.gold.opacity(0.18) : .clear, radius: 10, y: 3)
         }
         .buttonStyle(PressableButtonStyle())
     }
@@ -215,18 +216,15 @@ struct PaywallView: View {
             }
         } label: {
             HStack {
-                if subscriptions.isPurchasing { ProgressView().tint(.black) }
+                if subscriptions.isPurchasing { ProgressView().tint(Theme.onAccent) }
                 Text(trialText(selectedPlan) != nil ? "Start Free Trial" : "Start Premium")
                     .font(.headline)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
-            .background(
-                LinearGradient(colors: [Theme.gold, Theme.goldSoft],
-                               startPoint: .leading, endPoint: .trailing),
-                in: RoundedRectangle(cornerRadius: 12)
-            )
+            .background(Theme.accentGradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .foregroundStyle(Theme.onAccent)
+            .shadow(color: Theme.gold.opacity(0.3), radius: 12, y: 4)
         }
         .buttonStyle(PressableButtonStyle())
         .disabled(subscriptions.isPurchasing || subscriptions.product(for: selectedPlan) == nil)

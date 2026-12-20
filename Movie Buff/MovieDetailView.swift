@@ -138,36 +138,109 @@ struct MovieDetailView: View {
     @ViewBuilder
     private func content(for detail: MovieDetail) -> some View {
         VStack(alignment: .leading, spacing: 16) {
+            hero(for: detail)
+
+            Text(detail.title)
+                .font(.title2.bold())
+                .foregroundStyle(Theme.textPrimary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+
+            statTiles(for: detail)
+
+            actionButtons(for: detail)
+
+            streamingSection
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .cardStyle(cornerRadius: 16)
+
+            aboutCard(for: detail)
+
+            castSection
+        }
+        .padding()
+    }
+
+    /// Backdrop built from the poster itself — blurred and dimmed, with the
+    /// sharp poster floating over its bottom edge.
+    private func hero(for detail: MovieDetail) -> some View {
+        ZStack(alignment: .bottom) {
+            CachedAsyncImage(url: detail.posterURL) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill()
+                } else {
+                    Rectangle().fill(Theme.surface)
+                }
+            }
+            .frame(height: 200)
+            .frame(maxWidth: .infinity)
+            .blur(radius: 22, opaque: true)
+            .saturation(1.15)
+            .overlay(
+                LinearGradient(
+                    colors: [.black.opacity(0.12), .black.opacity(0.5)],
+                    startPoint: .top, endPoint: .bottom
+                )
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+
             CachedAsyncImage(url: detail.posterURL) { phase in
                 switch phase {
                 case .success(let image):
-                    image.resizable().aspectRatio(contentMode: .fit)
+                    image.resizable().aspectRatio(2/3, contentMode: .fit)
                 default:
-                    Color.gray.opacity(0.3).aspectRatio(2/3, contentMode: .fit)
+                    Rectangle().fill(Theme.surface)
+                        .aspectRatio(2/3, contentMode: .fit)
+                        .overlay(Image(systemName: "film").foregroundStyle(Theme.textTertiary))
                 }
             }
-            .frame(maxWidth: 260)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .shadow(radius: 12)
-            .frame(maxWidth: .infinity)
+            .frame(width: 150)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(.white.opacity(0.18), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
+            .offset(y: 70)
+        }
+        .padding(.bottom, 70)
+    }
 
-            Text(detail.title)
-                .font(.title.bold())
+    /// Rating / year / runtime as glanceable tiles.
+    @ViewBuilder
+    private func statTiles(for detail: MovieDetail) -> some View {
+        let rating = detail.imdbRating.flatMap { $0 == "N/A" ? nil : $0 }
+        let year = detail.year.flatMap { $0.isEmpty ? nil : $0 }
+        let runtime = detail.runtime.flatMap { $0 == "N/A" ? nil : $0 }
+        if rating != nil || year != nil || runtime != nil {
+            HStack(spacing: 10) {
+                if let rating { statTile(value: rating, label: "IMDb", icon: "star.fill", tint: Theme.gold) }
+                if let year { statTile(value: year, label: "Year", icon: "calendar", tint: Theme.textSecondary) }
+                if let runtime { statTile(value: runtime, label: "Runtime", icon: "clock", tint: Theme.textSecondary) }
+            }
+        }
+    }
+
+    private func statTile(value: String, label: String, icon: String, tint: Color) -> some View {
+        VStack(spacing: 4) {
+            Text(value)
+                .font(.subheadline.weight(.black))
                 .foregroundStyle(Theme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Label(label, systemImage: icon)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(tint)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .cardStyle(cornerRadius: 14)
+    }
 
-            HStack(spacing: 12) {
-                if let rating = detail.imdbRating, rating != "N/A" {
-                    Label(rating, systemImage: "star.fill").foregroundStyle(.yellow)
-                }
-                if let year = detail.year, !year.isEmpty {
-                    Text(year).foregroundStyle(Theme.textSecondary)
-                }
-                if let runtime = detail.runtime, runtime != "N/A" {
-                    Text(runtime).foregroundStyle(Theme.textSecondary)
-                }
-            }
-            .font(.subheadline)
-
+    private func actionButtons(for detail: MovieDetail) -> some View {
+        VStack(spacing: 10) {
+            // Save: the hero action, on the gold gradient.
             Button {
                 if auth.isGuest {
                     showingGuestPrompt = true
@@ -179,7 +252,7 @@ struct MovieDetailView: View {
             } label: {
                 HStack {
                     if isMutating {
-                        ProgressView().tint(Theme.textSecondary)
+                        ProgressView().tint(isSaved ? Theme.gold : Theme.onAccent)
                     } else {
                         Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
                             .symbolEffect(.bounce, value: isSaved)
@@ -188,71 +261,95 @@ struct MovieDetailView: View {
                 }
                 .font(.headline)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
-                .background(isSaved ? Color.gray.opacity(0.3) : Theme.accent)
-                .foregroundStyle(Theme.textPrimary)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .padding(.vertical, 13)
+                .background(
+                    isSaved ? AnyShapeStyle(Theme.gold.opacity(0.14)) : AnyShapeStyle(Theme.accentGradient),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                )
+                .foregroundStyle(isSaved ? Theme.gold : Theme.onAccent)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(isSaved ? Theme.gold.opacity(0.5) : Color.clear, lineWidth: 1)
+                )
             }
             .disabled(isMutating)
 
-            Button {
-                if auth.isGuest {
-                    showingGuestPrompt = true
-                } else if !auth.isPremium {
-                    showingPaywall = true
-                } else {
-                    Task { await toggleWatched() }
-                }
-            } label: {
-                HStack {
-                    if isMutatingWatched {
-                        ProgressView().tint(Theme.textSecondary)
+            // Watched + Trailer share a row.
+            HStack(spacing: 10) {
+                Button {
+                    if auth.isGuest {
+                        showingGuestPrompt = true
+                    } else if !auth.isPremium {
+                        showingPaywall = true
                     } else {
-                        Image(systemName: isWatched ? "eye.fill" : "eye")
-                            .symbolEffect(.bounce, value: isWatched)
+                        Task { await toggleWatched() }
                     }
-                    Text(isWatched ? "Watched" : "Mark as Watched")
+                } label: {
+                    HStack(spacing: 6) {
+                        if isMutatingWatched {
+                            ProgressView().tint(Theme.textSecondary)
+                        } else {
+                            Image(systemName: isWatched ? "eye.fill" : "eye")
+                                .symbolEffect(.bounce, value: isWatched)
+                        }
+                        Text(isWatched ? "Watched" : "Mark Watched")
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(
+                        isWatched ? AnyShapeStyle(Theme.accent.opacity(0.14)) : AnyShapeStyle(Theme.surface),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    )
+                    .foregroundStyle(Theme.accent)
                 }
-                .font(.headline)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
-                .foregroundStyle(isWatched ? .white : Theme.accent)
-                .background(isWatched ? Color.gray.opacity(0.3) : Theme.accent.opacity(0.15),
-                            in: RoundedRectangle(cornerRadius: 10))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(Theme.accent.opacity(isWatched ? 0 : 0.6), lineWidth: 1)
-                )
-            }
-            .disabled(isMutatingWatched)
+                .disabled(isMutatingWatched)
 
-            trailerButton(for: detail)
-
-            streamingSection
-
-            if let genre = detail.genre, genre != "N/A" {
-                InfoRow(label: "Genre", value: genre)
+                trailerButton(for: detail)
             }
-            // Fall back to OMDB's text Director/Cast only until the rich TMDb credits load.
-            if !hasRichCredits {
-                if let director = detail.director, director != "N/A" {
-                    InfoRow(label: "Director", value: director)
-                }
-                if let actors = detail.actors, actors != "N/A" {
-                    InfoRow(label: "Cast", value: actors)
-                }
-            }
-            if let plot = detail.plot, plot != "N/A" {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Plot").font(.headline).foregroundStyle(Theme.textPrimary)
-                    Text(plot).foregroundStyle(Theme.textPrimary)
-                }
-                .padding(.top, 8)
-            }
-
-            castSection
         }
-        .padding()
+    }
+
+    /// Genre / director / cast / plot in one card instead of loose text rows.
+    @ViewBuilder
+    private func aboutCard(for detail: MovieDetail) -> some View {
+        let hasAnyInfo = (detail.genre ?? "N/A") != "N/A"
+            || (!hasRichCredits && ((detail.director ?? "N/A") != "N/A" || (detail.actors ?? "N/A") != "N/A"))
+            || (detail.plot ?? "N/A") != "N/A"
+        if hasAnyInfo {
+            VStack(alignment: .leading, spacing: 12) {
+                Label("About", systemImage: "info.circle.fill")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .symbolRenderingMode(.hierarchical)
+
+                if let genre = detail.genre, genre != "N/A" {
+                    InfoRow(label: "Genre", value: genre)
+                }
+                // Fall back to OMDB's text Director/Cast only until the rich TMDb credits load.
+                if !hasRichCredits {
+                    if let director = detail.director, director != "N/A" {
+                        InfoRow(label: "Director", value: director)
+                    }
+                    if let actors = detail.actors, actors != "N/A" {
+                        InfoRow(label: "Cast", value: actors)
+                    }
+                }
+                if let plot = detail.plot, plot != "N/A" {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Plot")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.textSecondary)
+                        Text(plot)
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.textPrimary)
+                    }
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .cardStyle(cornerRadius: 16)
+        }
     }
 
     private var hasRichCredits: Bool {
@@ -295,7 +392,7 @@ struct MovieDetailView: View {
                 }
                 .frame(width: 72, height: 72)
                 .clipShape(Circle())
-                .overlay(Circle().stroke(Theme.divider, lineWidth: 1))
+                .overlay(Circle().stroke(Theme.gold.opacity(0.35), lineWidth: 1.5))
 
                 Text(person.name)
                     .font(.caption.weight(.semibold))
@@ -321,9 +418,9 @@ struct MovieDetailView: View {
                 showingTrailer = true
             }
         } label: {
-            HStack {
+            HStack(spacing: 6) {
                 Image(systemName: auth.isPremium ? "play.circle.fill" : "lock.fill")
-                Text("View Trailer")
+                Text("Trailer")
                 if !auth.isPremium {
                     Text("Premium")
                         .font(.caption2.weight(.bold))
@@ -333,15 +430,11 @@ struct MovieDetailView: View {
                         .overlay(Capsule().stroke(Theme.gold.opacity(0.7), lineWidth: 0.5))
                 }
             }
-            .font(.headline)
+            .font(.subheadline.weight(.semibold))
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
             .foregroundStyle(Theme.gold)
-            .background(Theme.gold.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(Theme.gold.opacity(0.6), lineWidth: 1)
-            )
+            .background(Theme.gold.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
     }
 

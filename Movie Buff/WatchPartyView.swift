@@ -17,29 +17,35 @@ struct WatchPartyTabView: View {
     var body: some View {
         ZStack {
             Theme.backgroundGradient.ignoresSafeArea()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    hero
+            List {
+                hero
+                    .partyListRow(bottom: 6)
 
-                    if !notifications.watchParties.isEmpty, let uid = auth.user?.id {
-                        VStack(alignment: .leading, spacing: 0) {
-                            partiesHeader(count: notifications.watchParties.count)
-                                .padding(.bottom, 4)
-                            ForEach(notifications.watchParties) { party in
-                                WatchPartySwipeRow(
-                                    party: party,
-                                    currentUserID: uid,
-                                    onOpen: { activeParty = party },
-                                    onDismissed: { await notifications.refreshWatchParties() }
-                                )
+                if !notifications.watchParties.isEmpty, let uid = auth.user?.id {
+                    partiesHeader(count: notifications.watchParties.count)
+                        .partyListRow(bottom: 4)
+                    ForEach(notifications.watchParties) { party in
+                        Button { activeParty = party } label: {
+                            WatchPartyInviteRow(party: party, currentUserID: uid)
+                        }
+                        .buttonStyle(.plain)
+                        .partyListRow(bottom: 10)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                Task { await dismissParty(party) }
+                            } label: {
+                                Label(dismissLabel(for: party).label,
+                                      systemImage: dismissLabel(for: party).icon)
                             }
                         }
-                    } else {
-                        emptyState
                     }
+                } else {
+                    emptyState
+                        .partyListRow()
                 }
-                .padding()
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .refreshable { await notifications.refreshWatchParties() }
         }
         .navigationTitle("")
@@ -73,6 +79,23 @@ struct WatchPartyTabView: View {
         SectionHeader("Your Parties", count: count)
     }
 
+    private func dismissLabel(for party: WatchPartyDTO) -> (label: String, icon: String) {
+        if party.isHost { return ("Cancel", "trash.fill") }
+        if party.statusEnum == .lobby { return ("Decline", "xmark") }
+        return ("Leave", "rectangle.portrait.and.arrow.right")
+    }
+
+    private func dismissParty(_ party: WatchPartyDTO) async {
+        if party.isHost {
+            try? await WatchPartyService().end(party.id)
+        } else if party.statusEnum == .lobby {
+            try? await WatchPartyService().decline(party.id)
+        } else {
+            try? await WatchPartyService().end(party.id)
+        }
+        await notifications.refreshWatchParties()
+    }
+
     /// Posters pulled from the user's current party decks — gives the marquee real
     /// artwork instead of stock iconography.
     private var marqueePosters: [URL] {
@@ -94,6 +117,16 @@ struct WatchPartyTabView: View {
     private var emptyState: some View {
         PartyHowItWorks()
             .padding(.top, 12)
+    }
+}
+
+/// Transparent, separator-free list rows for the Party tab's `List`.
+private extension View {
+    func partyListRow(top: CGFloat = 0, bottom: CGFloat = 0) -> some View {
+        self
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: top, leading: 16, bottom: bottom, trailing: 16))
     }
 }
 
@@ -230,7 +263,8 @@ private struct PartyHowItWorks: View {
                     }
                 }
                 .padding(12)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .cardStyle(cornerRadius: 14)
                 .opacity(shown ? 1 : 0)
                 .offset(y: shown ? 0 : 16)
                 .animation(
@@ -315,7 +349,7 @@ struct WatchPartyBuilderView: View {
                             ProgressView().tint(Theme.accent)
                         } else {
                             Text("Create").fontWeight(.semibold)
-                                .foregroundStyle(canStart ? Theme.accent : .white.opacity(0.35))
+                                .foregroundStyle(canStart ? Theme.accent : Theme.textTertiary)
                         }
                     }
                     .disabled(!canStart || isStarting)
@@ -354,8 +388,11 @@ struct WatchPartyBuilderView: View {
             }
             .frame(maxWidth: .infinity, minHeight: 76)
             .padding(8)
-            .background(source == value ? Theme.accent : Theme.surface, in: RoundedRectangle(cornerRadius: 10))
-            .foregroundStyle(source == value ? Color.black : Color.white)
+            .background(
+                source == value ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(Theme.surface),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+            .foregroundStyle(source == value ? Theme.onAccent : Theme.textPrimary)
         }
         .buttonStyle(.plain)
     }
@@ -374,7 +411,7 @@ struct WatchPartyBuilderView: View {
         }
         .tint(Theme.accent)
         .padding(12)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+        .cardStyle(cornerRadius: 14)
     }
 
     private var genrePicker: some View {
@@ -391,9 +428,11 @@ struct WatchPartyBuilderView: View {
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
                                 .frame(maxWidth: .infinity)
-                                .background(selectedGenre == g ? Theme.accent : Color.white.opacity(0.08),
-                                            in: Capsule())
-                                .foregroundStyle(selectedGenre == g ? .black : .white)
+                                .background(
+                                    selectedGenre == g ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(Theme.fill),
+                                    in: Capsule()
+                                )
+                                .foregroundStyle(selectedGenre == g ? Theme.onAccent : Theme.textPrimary)
                         }
                         .buttonStyle(.plain)
                     }
@@ -513,7 +552,7 @@ struct FriendMultiPicker: View {
         let isSelected = selected[user.id] != nil
         return Button { toggle(user, isFriend: isFriend) } label: {
             HStack(spacing: 12) {
-                PartyAvatarView(label: label(for: user))
+                ProfileAvatar(imageData: user.avatarImageData, label: label(for: user), size: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(label(for: user))
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
@@ -640,7 +679,8 @@ struct WatchPartyInviteRow: View {
 
             Text(callToAction).goldCapsule(horizontal: 14, vertical: 7)
         }
-        .flatListRow()
+        .padding(12)
+        .cardStyle(cornerRadius: 16)
     }
 
     /// A tiny fan of the deck's posters — the match's poster alone once matched.
@@ -675,8 +715,8 @@ struct WatchPartyInviteRow: View {
         }
     }
 
-    /// Overlapping initial bubbles for the other members, with a people-count
-    /// badge once the group reaches three.
+    /// Overlapping member avatars (photos when they have one), with a
+    /// people-count badge once the group reaches three.
     private var avatarCluster: some View {
         let shown = Array(others.prefix(2))
         return ZStack(alignment: .topTrailing) {
@@ -689,8 +729,9 @@ struct WatchPartyInviteRow: View {
                         .background(Theme.accent.opacity(0.15), in: Circle())
                 } else {
                     ForEach(shown) { participant in
-                        InitialAvatar(label: participant.displayLabel, size: 40,
-                                      singleInitial: true, ring: true)
+                        ProfileAvatar(imageData: participant.user.avatarImageData,
+                                      label: participant.displayLabel, size: 40)
+                            .overlay(Circle().stroke(Theme.surface, lineWidth: 2))
                     }
                 }
             }
@@ -708,115 +749,6 @@ struct WatchPartyInviteRow: View {
     }
 }
 
-/// Watch-party row wrapped in swipe-to-dismiss. Host → "Cancel" the party; invitee
-/// in the lobby → "Decline" (notifies the host); otherwise → "Leave".
-struct WatchPartySwipeRow: View {
-    let party: WatchPartyDTO
-    let currentUserID: UUID
-    let onOpen: () -> Void
-    let onDismissed: () async -> Void
-
-    private let service = WatchPartyService()
-
-    private var appearance: (label: String, icon: String) {
-        if party.isHost { return ("Cancel", "trash.fill") }
-        if party.statusEnum == .lobby { return ("Decline", "xmark") }
-        return ("Leave", "rectangle.portrait.and.arrow.right")
-    }
-
-    var body: some View {
-        SwipeActionContainer(
-            actionLabel: appearance.label,
-            actionIcon: appearance.icon,
-            actionColor: .red,
-            perform: { Task { await dismiss() } }
-        ) {
-            Button(action: onOpen) {
-                WatchPartyInviteRow(party: party, currentUserID: currentUserID)
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private func dismiss() async {
-        if party.isHost {
-            try? await service.end(party.id)
-        } else if party.statusEnum == .lobby {
-            try? await service.decline(party.id)
-        } else {
-            try? await service.end(party.id)
-        }
-        await onDismissed()
-    }
-}
-
-// MARK: - Swipe-to-reveal container
-
-/// A lightweight swipe-left-to-reveal trailing action, for use inside a
-/// ScrollView/VStack where `List`'s `.swipeActions` isn't available.
-struct SwipeActionContainer<Content: View>: View {
-    let actionLabel: String
-    let actionIcon: String
-    let actionColor: Color
-    let perform: () -> Void
-    @ViewBuilder var content: () -> Content
-
-    @State private var offset: CGFloat = 0
-    @GestureState private var dragWidth: CGFloat = 0
-    private let revealWidth: CGFloat = 96
-    private let radius: CGFloat = 12
-
-    /// Committed offset plus the live drag, clamped to the reveal range.
-    private var currentOffset: CGFloat {
-        min(0, max(-revealWidth, offset + dragWidth))
-    }
-
-    var body: some View {
-        ZStack(alignment: .trailing) {
-            // Trailing action, revealed as the row slides left.
-            Button {
-                Haptics.light()
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { offset = 0 }
-                perform()
-            } label: {
-                VStack(spacing: 3) {
-                    Image(systemName: actionIcon).font(.subheadline.weight(.bold))
-                    Text(actionLabel).font(.caption2.weight(.semibold))
-                }
-                .foregroundStyle(Theme.textPrimary)
-                .frame(width: revealWidth)
-                .frame(maxHeight: .infinity)
-                .background(actionColor)
-            }
-            .buttonStyle(.plain)
-            .opacity(currentOffset < -2 ? 1 : 0)   // not tappable while closed
-
-            content()
-                .offset(x: currentOffset)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: radius))
-        // Must be simultaneous: a plain .gesture claims the touch after 20pt of
-        // movement in ANY direction, which steals vertical drags from the
-        // enclosing ScrollView and makes the list unscrollable. Simultaneous
-        // leaves scrolling intact; the dominance guards keep vertical scrolls
-        // from sliding the row sideways.
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 20)
-                .updating($dragWidth) { value, state, _ in
-                    guard abs(value.translation.width) > abs(value.translation.height) * 1.5 else { return }
-                    state = value.translation.width
-                }
-                .onEnded { value in
-                    guard abs(value.translation.width) > abs(value.translation.height) * 1.5 else { return }
-                    let projected = offset + value.translation.width
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                        offset = projected < -revealWidth / 2 ? -revealWidth : 0
-                    }
-                }
-        )
-    }
-}
-
 // MARK: - Setup (from a friend's profile)
 
 /// Launched from a friend's profile — a builder pre-seeded with that one friend.
@@ -826,30 +758,5 @@ struct WatchPartySetupView: View {
 
     var body: some View {
         WatchPartyBuilderView(presetFriend: friend.user, onCreated: onStarted)
-    }
-}
-
-// MARK: - Shared avatar
-
-struct PartyAvatarView: View {
-    let label: String
-
-    private var initials: String {
-        let words = label.split(separator: " ")
-        if let first = words.first, let firstChar = first.first {
-            if words.count > 1, let secondChar = words[1].first {
-                return String([firstChar, secondChar]).uppercased()
-            }
-            return String(firstChar).uppercased()
-        }
-        return "?"
-    }
-
-    var body: some View {
-        Circle()
-            .fill(LinearGradient(colors: [Theme.gold, Theme.goldSoft],
-                                 startPoint: .topLeading, endPoint: .bottomTrailing))
-            .frame(width: 40, height: 40)
-            .overlay(Text(initials).font(.subheadline.weight(.black)).foregroundStyle(Theme.onAccent))
     }
 }

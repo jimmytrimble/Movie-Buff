@@ -681,7 +681,7 @@ private struct IncomingRequestRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            ProfileAvatar(imageData: friend.user.avatarImageData, label: friend.displayLabel, size: 40)
+            RingedAvatar(imageData: friend.user.avatarImageData, label: friend.displayLabel, size: 44)
             VStack(alignment: .leading, spacing: 2) {
                 Text(friend.displayLabel).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
                 if let realName = friend.user.name, !realName.isEmpty {
@@ -707,12 +707,13 @@ private struct IncomingRequestRow: View {
                     Image(systemName: "checkmark")
                         .foregroundStyle(Theme.onAccent)
                         .padding(8)
-                        .background(Theme.accent, in: Circle())
+                        .background(Theme.accentGradient, in: Circle())
                 }
                 .buttonStyle(.plain)
             }
         }
-        .flatListRow()
+        .padding(12)
+        .cardStyle(cornerRadius: 16)
     }
 }
 
@@ -976,18 +977,42 @@ struct NotificationsInboxView: View {
                 if isEmpty {
                     emptyState
                 } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 22) {
-                            if let errorMessage {
-                                Text(errorMessage).font(.footnote).foregroundStyle(Theme.textSecondary)
-                            }
-                            if !notifications.appNotifications.isEmpty { appNotificationsSection }
-                            if !notifications.incomingRequests.isEmpty { requestsSection }
-                            if !notifications.watchParties.isEmpty { partiesSection }
-                            if !notifications.shares.isEmpty { sharesSection }
+                    List {
+                        if let errorMessage {
+                            Text(errorMessage).font(.footnote).foregroundStyle(Theme.textSecondary)
+                                .friendsListRow(top: 8, bottom: 8)
                         }
-                        .padding()
+                        if !notifications.appNotifications.isEmpty {
+                            appNotificationsSection.friendsListRow(top: 8, bottom: 11)
+                        }
+                        if !notifications.incomingRequests.isEmpty {
+                            requestsSection.friendsListRow(top: 11, bottom: 11)
+                        }
+                        if !notifications.watchParties.isEmpty, let uid = auth.user?.id {
+                            SectionHeader("Watch Parties", count: notifications.watchParties.count)
+                                .friendsListRow(top: 11, bottom: 4)
+                            ForEach(notifications.watchParties) { party in
+                                Button { activeParty = party } label: {
+                                    WatchPartyInviteRow(party: party, currentUserID: uid)
+                                }
+                                .buttonStyle(.plain)
+                                .friendsListRow(top: 4, bottom: 4)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button(role: .destructive) {
+                                        Task { await dismissParty(party) }
+                                    } label: {
+                                        Label(partyDismissLabel(party).label,
+                                              systemImage: partyDismissLabel(party).icon)
+                                    }
+                                }
+                            }
+                        }
+                        if !notifications.shares.isEmpty {
+                            sharesSection.friendsListRow(top: 11, bottom: 11)
+                        }
                     }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
                     .refreshable {
                         await notifications.refresh()
                         await notifications.refreshShares()
@@ -1028,20 +1053,11 @@ struct NotificationsInboxView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "bell.slash")
-                .font(.system(size: 60))
-                .foregroundStyle(Theme.textTertiary)
-            Text("You're all caught up")
-                .foregroundStyle(Theme.textSecondary)
-            Text("Friend requests, watch party invites, and movies shared with you will show up here.")
-                .font(.footnote)
-                .foregroundStyle(Theme.textTertiary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 40)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 100)
+        EmptyStateView(
+            icon: "bell.slash",
+            title: "You're all caught up",
+            message: "Friend requests, watch party invites, and movies shared with you will show up here."
+        )
     }
 
     @ViewBuilder
@@ -1082,20 +1098,22 @@ struct NotificationsInboxView: View {
         }
     }
 
-    private var partiesSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionHeader("Watch Parties", count: notifications.watchParties.count)
-            if let uid = auth.user?.id {
-                ForEach(notifications.watchParties) { party in
-                    WatchPartySwipeRow(
-                        party: party,
-                        currentUserID: uid,
-                        onOpen: { activeParty = party },
-                        onDismissed: { await notifications.refreshWatchParties() }
-                    )
-                }
-            }
+    private func partyDismissLabel(_ party: WatchPartyDTO) -> (label: String, icon: String) {
+        if party.isHost { return ("Cancel", "trash.fill") }
+        if party.statusEnum == .lobby { return ("Decline", "xmark") }
+        return ("Leave", "rectangle.portrait.and.arrow.right")
+    }
+
+    private func dismissParty(_ party: WatchPartyDTO) async {
+        let partyService = WatchPartyService()
+        if party.isHost {
+            try? await partyService.end(party.id)
+        } else if party.statusEnum == .lobby {
+            try? await partyService.decline(party.id)
+        } else {
+            try? await partyService.end(party.id)
         }
+        await notifications.refreshWatchParties()
     }
 
     private var sharesSection: some View {
@@ -1162,9 +1180,12 @@ private struct AppNotificationRow: View {
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: icon)
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(Theme.accent)
+                        .foregroundStyle(notification.isRead ? Theme.accent : Theme.gold)
                         .frame(width: 36, height: 36)
-                        .background(Theme.surface, in: Circle())
+                        .background(
+                            notification.isRead ? AnyShapeStyle(Theme.surface) : AnyShapeStyle(Theme.gold.opacity(0.14)),
+                            in: Circle()
+                        )
 
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
@@ -1340,6 +1361,7 @@ private struct ShareRow: View {
                     if !share.isRead {
                         Circle().fill(Theme.accent).frame(width: 7, height: 7)
                     }
+                    ProfileAvatar(imageData: share.fromUser.avatarImageData, label: fromLabel, size: 18)
                     Text("\(fromLabel) shared").font(.caption).foregroundStyle(Theme.textSecondary)
                 }
                 Text(share.title)

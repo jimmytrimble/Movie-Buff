@@ -643,17 +643,12 @@ struct BrowseView: View {
     }
 
     private func emptyResults(message: String) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: "list.and.film")
-                .font(.system(size: 56))
-                .foregroundStyle(Theme.textTertiary)
-            Text(message)
-                .foregroundStyle(Theme.textSecondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 60)
+        EmptyStateView(
+            icon: "list.and.film",
+            title: "Nothing here yet",
+            message: message
+        )
+        .padding(.top, 24)
     }
 
     private func runSearch() async {
@@ -987,7 +982,21 @@ struct SavedView: View {
                     }
                 }
                 if let error = errorMessage {
-                    Text(error).foregroundStyle(Theme.textSecondary).padding()
+                    HStack(spacing: 10) {
+                        Image(systemName: "wifi.exclamationmark")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Theme.gold)
+                            .frame(width: 36, height: 36)
+                            .background(Theme.gold.opacity(0.12), in: Circle())
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .cardStyle(cornerRadius: 14)
+                    .padding()
                 }
             }
         }
