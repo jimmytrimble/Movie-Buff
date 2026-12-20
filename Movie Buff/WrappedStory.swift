@@ -497,7 +497,7 @@ struct WrappedPosterImage: View {
         if let data = loader.images[title.imdbID], let image = platformImage(from: data) {
             image.resizable().scaledToFill()
         } else {
-            AsyncImage(url: title.posterURL) { image in
+            CachedAsyncImage(url: title.posterURL) { image in
                 image.resizable().scaledToFill()
             } placeholder: {
                 Rectangle().fill(.white.opacity(0.1))

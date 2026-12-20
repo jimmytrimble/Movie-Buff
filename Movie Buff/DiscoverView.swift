@@ -15,6 +15,8 @@ struct MovieSuggestions {
 /// via the existing movie search. Premium-gated.
 struct DiscoverView: View {
     @Environment(AuthStore.self) private var auth
+    /// Poster → detail zoom transition namespace for this stack.
+    @Namespace private var posterZoom
 
     @State private var query = ""
     @State private var results: [MovieSummary] = []
@@ -74,8 +76,10 @@ struct DiscoverView: View {
                 }
             }
         }
+        .environment(\.posterZoomNamespace, posterZoom)
         .navigationDestination(for: MovieSummary.self) { movie in
             MovieDetailView(imdbID: movie.imdbID)
+                .posterZoomDestination(id: movie.imdbID)
         }
     }
 
@@ -199,6 +203,7 @@ struct DiscoverView: View {
                     NavigationLink(value: movie) {
                         MoviePosterCard(movie: movie)
                     }
+                    .posterZoomSource(id: movie.imdbID)
                     .buttonStyle(.plain)
                     .posterAppear()
                     .task {

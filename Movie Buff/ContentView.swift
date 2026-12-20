@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreSpotlight
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -46,9 +47,21 @@ struct ContentView: View {
             case .signIn:
                 // Drop out of guest mode so the sign-in / create-account flow shows.
                 if auth.isGuest { auth.exitGuestMode() }
+            case .movie(let imdbID):
+                #if os(iOS)
+                push.handleNotificationTap(imdbID: imdbID)
+                #endif
             }
             deepLink.clear()
         }
+        #if os(iOS)
+        // Spotlight: tapping an indexed watchlist movie opens its detail screen.
+        .onContinueUserActivity(CSSearchableItemActionType) { activity in
+            if let imdbID = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String {
+                push.handleNotificationTap(imdbID: imdbID)
+            }
+        }
+        #endif
         .sheet(isPresented: $showPaywall) {
             PaywallView()
                 .environment(auth)
@@ -66,6 +79,8 @@ struct ContentView: View {
             // device (or before signing in) is reflected in `isPremium`.
             await subscriptions.syncCurrentEntitlements()
             await auth.refreshUser()
+            // Keep the premiere widget's data fresh on every launch.
+            await PremiereWidgetBridge.sync()
         }
         #if os(iOS)
         .sheet(item: pendingSheetBinding) { item in

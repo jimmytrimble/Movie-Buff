@@ -304,6 +304,49 @@ struct PressableButtonStyle: ButtonStyle {
     }
 }
 
+// MARK: - Poster zoom transitions
+
+extension EnvironmentValues {
+    /// Namespace for poster → detail zoom transitions, set once per NavigationStack
+    /// root. Sources and destinations read it from the environment so grids in
+    /// child views don't need namespace plumbing.
+    @Entry var posterZoomNamespace: Namespace.ID? = nil
+}
+
+private struct PosterZoomSource: ViewModifier {
+    let id: String
+    @Environment(\.posterZoomNamespace) private var namespace
+
+    func body(content: Content) -> some View {
+        if let namespace {
+            content.matchedTransitionSource(id: id, in: namespace)
+        } else {
+            content
+        }
+    }
+}
+
+private struct PosterZoomDestination: ViewModifier {
+    let id: String
+    @Environment(\.posterZoomNamespace) private var namespace
+
+    func body(content: Content) -> some View {
+        if let namespace {
+            content.navigationTransition(.zoom(sourceID: id, in: namespace))
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    /// Mark a poster link as the origin of a zoom transition (no-op when the
+    /// stack hasn't installed a namespace).
+    func posterZoomSource(id: String) -> some View { modifier(PosterZoomSource(id: id)) }
+    /// Apply to a pushed detail view so it zooms out of its poster.
+    func posterZoomDestination(id: String) -> some View { modifier(PosterZoomDestination(id: id)) }
+}
+
 // MARK: - Shimmer skeletons
 
 /// A rounded placeholder block with a looping shimmer, for loading states.
@@ -381,6 +424,108 @@ struct PosterGridSkeleton: View {
             }
         }
         .padding()
+    }
+}
+
+/// A list-row placeholder (leading swatch + two text bars) — mirrors community
+/// rows, friend rows, and other avatar-plus-text lists.
+struct ListRowSkeleton: View {
+    var rows: Int = 5
+    var body: some View {
+        VStack(spacing: 14) {
+            ForEach(0..<rows, id: \.self) { _ in
+                HStack(spacing: 12) {
+                    SkeletonBox(cornerRadius: 10).frame(width: 52, height: 52)
+                    VStack(alignment: .leading, spacing: 7) {
+                        SkeletonBox(cornerRadius: 4).frame(width: 140, height: 12)
+                        SkeletonBox(cornerRadius: 4).frame(width: 90, height: 9)
+                    }
+                    Spacer()
+                }
+            }
+        }
+        .padding(.vertical, 8)
+    }
+}
+
+/// Chat-history placeholder: a handful of alternating message bubbles.
+struct ChatSkeleton: View {
+    var body: some View {
+        VStack(spacing: 12) {
+            ForEach(0..<6, id: \.self) { i in
+                HStack {
+                    if i.isMultiple(of: 3) { Spacer(minLength: 60) }
+                    SkeletonBox(cornerRadius: 16)
+                        .frame(width: CGFloat(110 + (i * 37) % 90), height: 36)
+                    if !i.isMultiple(of: 3) { Spacer(minLength: 60) }
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 16)
+    }
+}
+
+// MARK: - Celebration
+
+/// A one-shot confetti burst for peak moments (watch-party match). Renders in a
+/// Canvas so it's cheap, ignores touches, and self-clears. No-op under Reduce Motion.
+struct ConfettiBurst: View {
+    var duration: Double = 1.8
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var startedAt: Date = .now
+
+    private struct Particle {
+        let angle: Double       // launch direction (radians)
+        let speed: Double       // points/second
+        let spin: Double        // radians/second
+        let size: CGFloat
+        let color: Color
+    }
+
+    private static let palette: [Color] = [
+        Theme.gold, Theme.accent, .white, Color(red: 0.95, green: 0.4, blue: 0.4),
+        Color(red: 0.45, green: 0.8, blue: 0.5), Color(red: 0.5, green: 0.65, blue: 1.0),
+    ]
+
+    private let particles: [Particle] = (0..<42).map { _ in
+        Particle(
+            angle: Double.random(in: 0..<(2 * .pi)),
+            speed: Double.random(in: 140...420),
+            spin: Double.random(in: -8...8),
+            size: CGFloat.random(in: 5...10),
+            color: Self.palette.randomElement() ?? Theme.gold
+        )
+    }
+
+    var body: some View {
+        if !reduceMotion {
+            TimelineView(.animation) { timeline in
+                Canvas { context, size in
+                    let t = timeline.date.timeIntervalSince(startedAt)
+                    guard t >= 0, t < duration else { return }
+                    let progress = t / duration
+                    let center = CGPoint(x: size.width / 2, y: size.height * 0.4)
+                    for particle in particles {
+                        let x = center.x + CGFloat(cos(particle.angle) * particle.speed * t)
+                        let y = center.y + CGFloat(sin(particle.angle) * particle.speed * t)
+                            + CGFloat(260 * t * t)   // gravity
+                        var piece = context
+                        piece.translateBy(x: x, y: y)
+                        piece.rotate(by: .radians(particle.spin * t))
+                        piece.opacity = 1 - progress
+                        piece.fill(
+                            Path(CGRect(x: -particle.size / 2, y: -particle.size / 2,
+                                        width: particle.size, height: particle.size * 0.6)),
+                            with: .color(particle.color)
+                        )
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+            .onAppear { startedAt = .now }
+        }
     }
 }
 

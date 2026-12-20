@@ -224,6 +224,9 @@ struct CommunityChatView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 10) {
+                    if !socket.hasLoadedHistory {
+                        ChatSkeleton()
+                    }
                     if socket.hasLoadedHistory && socket.messages.isEmpty {
                         emptyState.padding(.top, 60)
                     }

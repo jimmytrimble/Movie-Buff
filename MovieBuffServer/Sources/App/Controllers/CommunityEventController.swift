@@ -14,6 +14,44 @@ struct CommunityEventController: RouteCollection {
         events.post(use: create)
         events.post(":eventID", "rsvp", use: toggleRSVP)
         events.delete(":eventID", use: delete)
+
+        // Cross-community: every upcoming premiere the caller RSVP'd to
+        // (feeds the lock-screen widget).
+        routes
+            .grouped(UserToken.authenticator(), User.guardMiddleware())
+            .get("me", "premieres", use: myPremieres)
+    }
+
+    // MARK: - My upcoming premieres
+
+    @Sendable
+    func myPremieres(req: Request) async throws -> [MyPremiereDTO] {
+        let user = try req.auth.require(User.self)
+        let userID = try user.requireID()
+
+        let horizon = Date().addingTimeInterval(-CommunityEvent.liveWindow)
+        let rsvps = try await CommunityEventRSVP.query(on: req.db)
+            .filter(\.$user.$id == userID)
+            .with(\.$event, { $0.with(\.$community) })
+            .all()
+
+        return rsvps
+            .map(\.event)
+            .filter { $0.startsAt > horizon }
+            .sorted { $0.startsAt < $1.startsAt }
+            .prefix(10)
+            .compactMap { event in
+                guard let id = event.id else { return nil }
+                return MyPremiereDTO(
+                    id: id,
+                    movieTitle: event.movieTitle,
+                    imdbID: event.imdbID,
+                    posterURL: event.posterURL,
+                    startsAt: event.startsAt,
+                    communityID: event.$community.id,
+                    communityName: event.community.name
+                )
+            }
     }
 
     // MARK: - List (upcoming + currently live)

@@ -145,7 +145,7 @@ struct PersonView: View {
 
     private var header: some View {
         HStack(spacing: 16) {
-            AsyncImage(url: person.profileImageURL) { phase in
+            CachedAsyncImage(url: person.profileImageURL) { phase in
                 switch phase {
                 case .success(let image):
                     image.resizable().aspectRatio(contentMode: .fill)
@@ -196,7 +196,7 @@ struct PersonRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            AsyncImage(url: person.profileImageURL) { phase in
+            CachedAsyncImage(url: person.profileImageURL) { phase in
                 switch phase {
                 case .success(let image):
                     image.resizable().aspectRatio(contentMode: .fill)

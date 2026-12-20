@@ -295,6 +295,8 @@ struct BrowseView: View {
     @Environment(AuthStore.self) private var auth
     @Environment(BrowseFeedStore.self) private var browseFeed
     @Environment(SubscriptionStore.self) private var subscriptions
+    /// Poster → detail zoom transition namespace for this stack.
+    @Namespace private var posterZoom
 
     enum SearchScope: String, CaseIterable, Identifiable {
         case movies
@@ -427,8 +429,10 @@ struct BrowseView: View {
                 .environment(subscriptions)
         }
         .task { await refreshMessagesUnread() }
+        .environment(\.posterZoomNamespace, posterZoom)
         .navigationDestination(for: MovieSummary.self) { movie in
             MovieDetailView(imdbID: movie.imdbID)
+                .posterZoomDestination(id: movie.imdbID)
         }
         .navigationDestination(for: PersonSummary.self) { person in
             PersonView(person: person)
@@ -586,6 +590,7 @@ struct BrowseView: View {
                         MoviePosterCard(movie: movie)
                     }
                     .buttonStyle(.plain)
+                    .posterZoomSource(id: movie.imdbID)
                     .posterAppear()
                     .task {
                         if !isSearchingMode,
@@ -625,14 +630,8 @@ struct BrowseView: View {
     }
 
     private var loadingState: some View {
-        VStack(spacing: 12) {
-            ProgressView().tint(Theme.accent)
-            Text("Loading movies…")
-                .foregroundStyle(Theme.textSecondary)
-                .font(.footnote)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 60)
+        // Shimmer placeholders instead of a spinner — reads as "content incoming."
+        PosterGridSkeleton(count: 6)
     }
 
     private var feedLoadingSkeleton: some View {
@@ -751,6 +750,7 @@ private struct FeedCarousel: View {
                         NavigationLink(value: item.summary) {
                             FeedCard(item: item)
                         }
+                        .posterZoomSource(id: item.summary.imdbID)
                         .buttonStyle(.plain)
                         .posterAppear()
                     }
@@ -822,7 +822,7 @@ private struct FeaturedSpotlight: View {
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            AsyncImage(url: item.summary.posterURL) { image in
+            CachedAsyncImage(url: item.summary.posterURL) { image in
                 image.resizable().scaledToFill()
             } placeholder: {
                 Theme.surface
@@ -840,7 +840,7 @@ private struct FeaturedSpotlight: View {
             )
 
             HStack(alignment: .bottom, spacing: 14) {
-                AsyncImage(url: item.summary.posterURL) { image in
+                CachedAsyncImage(url: item.summary.posterURL) { image in
                     image.resizable().aspectRatio(2/3, contentMode: .fill)
                 } placeholder: {
                     ZStack { Theme.surface; Image(systemName: "film").foregroundStyle(.white.opacity(0.4)) }
@@ -878,6 +878,9 @@ private struct FeaturedSpotlight: View {
 }
 
 struct SavedView: View {
+    /// Poster → detail zoom transition namespace for this stack.
+    @Namespace private var posterZoom
+
     private enum SavedTab: String, CaseIterable {
         case saved = "Watchlist"
         case watched = "Watched"
@@ -975,6 +978,7 @@ struct SavedView: View {
                                     MoviePosterCard(movie: saved.summary)
                                 }
                                 .buttonStyle(.plain)
+                                .posterZoomSource(id: saved.summary.imdbID)
                                 .posterAppear()
                                 .contextMenu { contextMenu(for: saved) }
                             }
@@ -1009,8 +1013,10 @@ struct SavedView: View {
         .refreshable {
             if auth.isPremium { await load() }
         }
+        .environment(\.posterZoomNamespace, posterZoom)
         .navigationDestination(for: MovieSummary.self) { movie in
             MovieDetailView(imdbID: movie.imdbID)
+                .posterZoomDestination(id: movie.imdbID)
         }
         .task {
             if auth.isPremium { await load() }
@@ -1112,7 +1118,10 @@ struct SavedView: View {
         async let watchedResult = service.watchedMovies()
 
         var failures: [String] = []
-        do { movies = try await savedResult } catch { failures.append("watchlist") }
+        do {
+            movies = try await savedResult
+            SpotlightIndexer.update(with: movies)
+        } catch { failures.append("watchlist") }
         do { watched = try await watchedResult } catch { failures.append("watched list") }
 
         errorMessage = failures.isEmpty
@@ -1229,7 +1238,7 @@ struct MoviePosterCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            AsyncImage(url: movie.posterURL) { phase in
+            CachedAsyncImage(url: movie.posterURL) { phase in
                 switch phase {
                 case .success(let image):
                     image.resizable().aspectRatio(2/3, contentMode: .fill)

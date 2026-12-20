@@ -47,6 +47,7 @@ enum PremiereNightScheduler {
                 let eventID = try event.requireID()
                 let communityID = event.$community.id
                 app.logger.info("Premiere night \(eventID) starting — notifying \(event.rsvps.count) RSVPs")
+                await openPremiereLobby(for: event, communityID: communityID, on: app)
                 for rsvp in event.rsvps {
                     await PushService.sendPremiereStarting(
                         recipientID: rsvp.$user.id,
@@ -60,6 +61,38 @@ enum PremiereNightScheduler {
             }
         } catch {
             app.logger.warning("Premiere scheduler tick failed: \(error)")
+        }
+    }
+
+    /// Auto-opens a live audio lobby when a premiere starts, hosted by the event's
+    /// creator, so people tapping the push land in an already-live room. Best-effort:
+    /// a failure here never blocks the notifications. Skipped when LiveKit isn't
+    /// configured (no audio backend to connect to) or the creator already hosts a
+    /// live room in the community (they opened their own lobby early).
+    private static func openPremiereLobby(
+        for event: CommunityEvent,
+        communityID: Community.IDValue,
+        on app: Application
+    ) async {
+        guard LiveKitConfig.isConfigured else { return }
+        do {
+            let existing = try await CommunityRoom.query(on: app.db)
+                .filter(\.$community.$id == communityID)
+                .filter(\.$host.$id == event.$creator.id)
+                .filter(\.$status == CommunityRoomStatus.live.rawValue)
+                .first()
+            guard existing == nil else { return }
+
+            let room = CommunityRoom(
+                communityID: communityID,
+                hostID: event.$creator.id,
+                title: "🍿 \(event.movieTitle) — Premiere",
+                livekitRoom: "community-\(communityID.uuidString)-\(UUID().uuidString)"
+            )
+            try await room.save(on: app.db)
+            app.logger.info("Opened premiere lobby room for event \(event.id?.uuidString ?? "?")")
+        } catch {
+            app.logger.warning("Couldn't open premiere lobby for event \(event.id?.uuidString ?? "?"): \(error)")
         }
     }
 }

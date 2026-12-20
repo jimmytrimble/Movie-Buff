@@ -30,6 +30,8 @@ struct MovieDetailView: View {
     @State private var showingGuestPrompt = false
     @State private var showingPaywall = false
     @State private var showingTrailer = false
+    /// Background wash sampled from the poster's average color.
+    @State private var ambientTint: Color?
 
     private let service = MovieService()
 
@@ -38,16 +40,29 @@ struct MovieDetailView: View {
             Theme.backgroundGradient
                 .ignoresSafeArea()
 
+            // Ambient wash sampled from the poster, so every title gets its own mood.
+            if let ambientTint {
+                LinearGradient(
+                    colors: [ambientTint.opacity(0.40), ambientTint.opacity(0.12), .clear],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .ignoresSafeArea()
+                .transition(.opacity)
+            }
+
             ScrollView {
                 if let detail {
                     content(for: detail)
                 } else if isLoading {
-                    ProgressView().padding(.top, 100).tint(Theme.accent)
+                    PosterCardSkeleton()
+                        .frame(maxWidth: 260)
+                        .padding(.top, 24)
                 } else if let error = errorMessage {
                     RetryErrorView(message: error) { Task { await load() } }
                 }
             }
         }
+        .task(id: detail?.posterURL) { await loadAmbientTint() }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -123,7 +138,7 @@ struct MovieDetailView: View {
     @ViewBuilder
     private func content(for detail: MovieDetail) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            AsyncImage(url: detail.posterURL) { phase in
+            CachedAsyncImage(url: detail.posterURL) { phase in
                 switch phase {
                 case .success(let image):
                     image.resizable().aspectRatio(contentMode: .fit)
@@ -267,7 +282,7 @@ struct MovieDetailView: View {
     private func personCard(_ person: CreditPerson) -> some View {
         Button { selectedPerson = person.personSummary } label: {
             VStack(spacing: 6) {
-                AsyncImage(url: person.profileImageURL) { phase in
+                CachedAsyncImage(url: person.profileImageURL) { phase in
                     switch phase {
                     case .success(let image):
                         image.resizable().aspectRatio(contentMode: .fill)
@@ -427,6 +442,18 @@ struct MovieDetailView: View {
             result.append(SourceGroup(type: type, sources: items))
         }
         return result
+    }
+
+    /// Samples the poster's average color off the main thread and fades it in.
+    /// The data call hits the shared image cache, so it's free after the poster renders.
+    private func loadAmbientTint() async {
+        guard let url = detail?.posterURL else { return }
+        guard let (data, _) = try? await ImageCache.session.data(from: url) else { return }
+        let tint = await Task.detached(priority: .utility) {
+            PosterTint.averageColor(from: data)
+        }.value
+        guard let tint else { return }
+        withAnimation(.easeOut(duration: 0.8)) { ambientTint = tint }
     }
 
     private func load() async {

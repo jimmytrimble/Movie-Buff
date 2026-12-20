@@ -22,6 +22,7 @@ struct PublicProfileView: View {
     @State private var showPaywall = false
     @State private var requestSent = false
     @State private var showingWatchParty = false
+    @State private var showingSharedList = false
     @State private var activeParty: WatchPartyDTO?
     @State private var showingBlock = false
     @State private var showingReport = false
@@ -94,6 +95,12 @@ struct PublicProfileView: View {
         .navigationDestination(item: $chatTarget) { user in
             ChatView(otherUser: user)
         }
+        .navigationDestination(isPresented: $showingSharedList) {
+            SharedWatchlistView(
+                friendID: userID,
+                friendName: profile?.user.displayLabel ?? preloadedName ?? "your friend"
+            )
+        }
         .navigationDestination(item: $activeParty) { party in
             if let uid = auth.user?.id {
                 WatchPartyRootView(party: party, currentUserID: uid)
@@ -150,12 +157,26 @@ struct PublicProfileView: View {
                     }
                     .buttonStyle(.plain)
 
-                    if friend != nil {
+                    HStack(spacing: 10) {
+                        if friend != nil {
+                            Button {
+                                showingWatchParty = true
+                            } label: {
+                                Label("Watch Party", systemImage: "play.rectangle.on.rectangle.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+                                    .foregroundStyle(Theme.accent)
+                            }
+                            .buttonStyle(.plain)
+                        }
+
                         Button {
-                            showingWatchParty = true
+                            showingSharedList = true
                         } label: {
-                            Label("Watch Party", systemImage: "play.rectangle.on.rectangle.fill")
-                                .font(.headline)
+                            Label("Our List", systemImage: "rectangle.stack.badge.person.crop")
+                                .font(.subheadline.weight(.semibold))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
                                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
@@ -268,7 +289,7 @@ struct TasteMatchCard: View {
                                     title: title.title, year: nil, imdbID: title.imdbID,
                                     type: nil, poster: title.poster
                                 )) {
-                                    AsyncImage(url: title.posterURL) { image in
+                                    CachedAsyncImage(url: title.posterURL) { image in
                                         image.resizable().scaledToFill()
                                     } placeholder: {
                                         Rectangle().fill(Theme.fill)

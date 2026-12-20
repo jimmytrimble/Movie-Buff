@@ -711,7 +711,7 @@ struct ProfilePoster: View {
     let title: String
 
     var body: some View {
-        AsyncImage(url: posterURL) { phase in
+        CachedAsyncImage(url: posterURL) { phase in
             switch phase {
             case .success(let image):
                 image.resizable().aspectRatio(2/3, contentMode: .fill)
@@ -1200,7 +1200,7 @@ struct WrappedTeaserCard: View {
     private var posterStack: some View {
         HStack(spacing: -14) {
             ForEach(Array(wrapped.posterWall.suffix(3).enumerated()), id: \.element.id) { index, title in
-                AsyncImage(url: title.posterURL) { image in
+                CachedAsyncImage(url: title.posterURL) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Rectangle().fill(Theme.fill)
@@ -1241,7 +1241,7 @@ struct WrappedShareCard: View {
                             if let data = posterImages[title.imdbID], let image = platformImage(from: data) {
                                 image.resizable().scaledToFill()
                             } else {
-                                AsyncImage(url: title.posterURL) { image in
+                                CachedAsyncImage(url: title.posterURL) { image in
                                     image.resizable().scaledToFill()
                                 } placeholder: {
                                     Rectangle().fill(Theme.fill)

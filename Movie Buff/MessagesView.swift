@@ -508,7 +508,7 @@ private struct MessageBubble: View {
 
     private func movieCard(_ movie: MessageMovieDTO) -> some View {
         HStack(spacing: 10) {
-            AsyncImage(url: movie.posterAsURL) { phase in
+            CachedAsyncImage(url: movie.posterAsURL) { phase in
                 switch phase {
                 case .success(let image): image.resizable().aspectRatio(2/3, contentMode: .fill)
                 default: ZStack { Color.black.opacity(0.2); Image(systemName: "film").foregroundStyle(Theme.textTertiary) }

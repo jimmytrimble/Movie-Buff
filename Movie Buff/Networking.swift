@@ -425,6 +425,32 @@ struct FriendService {
         try await client.request(path: "/shares", authorized: true)
     }
 
+    // MARK: Shared watchlist ("Our List")
+
+    func sharedList(with userID: UUID) async throws -> [SharedListItemDTO] {
+        try await client.request(
+            path: "/friends/users/\(userID.uuidString)/shared-list",
+            authorized: true
+        )
+    }
+
+    func addToSharedList(with userID: UUID, request: AddSharedListItemRequest) async throws -> SharedListItemDTO {
+        try await client.request(
+            path: "/friends/users/\(userID.uuidString)/shared-list",
+            method: "POST",
+            body: request,
+            authorized: true
+        )
+    }
+
+    func removeFromSharedList(with userID: UUID, imdbID: String) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/friends/users/\(userID.uuidString)/shared-list/\(imdbID)",
+            method: "DELETE",
+            authorized: true
+        )
+    }
+
     func markShareRead(shareID: UUID) async throws {
         let _: EmptyResponse = try await client.request(
             path: "/shares/\(shareID.uuidString)/read",
@@ -981,6 +1007,11 @@ final class CommunityService {
             method: "DELETE",
             authorized: true
         )
+    }
+
+    /// Every upcoming premiere the user RSVP'd to, across all communities.
+    func myPremieres() async throws -> [MyPremiereDTO] {
+        try await client.request(path: "/me/premieres", authorized: true)
     }
 
     // MARK: Community watch parties

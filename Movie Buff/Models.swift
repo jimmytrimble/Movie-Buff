@@ -232,6 +232,34 @@ nonisolated struct SharedMovieDTO: Codable, Identifiable, Hashable {
     let isRead: Bool
 }
 
+nonisolated struct MyPremiereDTO: Codable, Identifiable, Hashable {
+    let id: UUID
+    let movieTitle: String
+    let imdbID: String?
+    let posterURL: String?
+    let startsAt: Date
+    let communityID: UUID
+    let communityName: String
+}
+
+nonisolated struct AddSharedListItemRequest: Codable {
+    let imdbID: String
+    let title: String
+    let year: String?
+    let posterURL: String?
+}
+
+nonisolated struct SharedListItemDTO: Codable, Identifiable, Hashable {
+    let id: UUID
+    let imdbID: String
+    let title: String
+    let year: String?
+    let posterURL: String?
+    let addedByID: UUID
+    let addedByName: String
+    let createdAt: Date?
+}
+
 nonisolated struct UnreadCountResponse: Codable {
     let count: Int
 }

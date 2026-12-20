@@ -50,6 +50,35 @@ enum PushService {
         let communityID: String
     }
 
+    struct SharedListPayload: Codable {
+        let type: String        // "shared_list_add"
+        let friendID: String
+        let imdbID: String
+    }
+
+    /// A friend added a movie to the shared watchlist the recipient has with them.
+    static func sendSharedListAdd(
+        recipientID: User.IDValue,
+        adderDisplayName: String,
+        adderID: UUID,
+        movieTitle: String,
+        imdbID: String,
+        on req: Request
+    ) async {
+        await sendGeneric(
+            to: recipientID,
+            title: "\(adderDisplayName) added to your shared list",
+            subtitle: nil,
+            body: movieTitle,
+            payload: SharedListPayload(
+                type: "shared_list_add",
+                friendID: adderID.uuidString,
+                imdbID: imdbID
+            ),
+            on: req
+        )
+    }
+
     /// Someone @-mentioned the recipient in a community chat they're not currently in.
     static func sendCommunityMention(
         recipientID: User.IDValue,

@@ -238,7 +238,7 @@ private struct TrailerCard: View {
     }
 
     private var thumbnailFallback: some View {
-        AsyncImage(url: reel.thumbnailURL) { phase in
+        CachedAsyncImage(url: reel.thumbnailURL) { phase in
             switch phase {
             case .success(let img): img.resizable().aspectRatio(contentMode: .fill)
             default: Color.black

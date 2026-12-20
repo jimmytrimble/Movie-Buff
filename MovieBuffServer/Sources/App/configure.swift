@@ -51,6 +51,7 @@ public func configure(_ app: Application) async throws {
     app.migrations.add(AddWatchPartyCommunity())
     app.migrations.add(CreateCommunityProposalVote())
     app.migrations.add(AddResetTokenAttempts())
+    app.migrations.add(CreateSharedListItem())
     app.migrations.add(SeedOfficialCommunities())
 
     // Always run pending migrations at boot. Fluent tracks which ones have already run,

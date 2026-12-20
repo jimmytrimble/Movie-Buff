@@ -10,6 +10,7 @@ final class DeepLinkRouter {
     enum Route: Equatable {
         case premium
         case signIn
+        case movie(imdbID: String)
     }
 
     private(set) var pendingRoute: Route?
@@ -29,6 +30,11 @@ final class DeepLinkRouter {
             pendingRoute = .premium
         case "signin", "sign-in", "login":
             pendingRoute = .signIn
+        case "movie":
+            // moviebuff://movie/<imdbID> — from Siri's Open Movie intent.
+            if let imdbID = url.pathComponents.first(where: { $0 != "/" }), !imdbID.isEmpty {
+                pendingRoute = .movie(imdbID: imdbID)
+            }
         default:
             break
         }

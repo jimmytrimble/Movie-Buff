@@ -39,3 +39,21 @@ struct SharedMovieDTO: Content {
 struct UnreadShareCountDTO: Content {
     let count: Int
 }
+
+struct AddSharedListItemRequest: Content {
+    let imdbID: String
+    let title: String
+    let year: String?
+    let posterURL: String?
+}
+
+struct SharedListItemDTO: Content {
+    let id: UUID
+    let imdbID: String
+    let title: String
+    let year: String?
+    let posterURL: String?
+    let addedByID: UUID
+    let addedByName: String
+    let createdAt: Date?
+}

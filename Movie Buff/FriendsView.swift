@@ -964,7 +964,7 @@ private struct ShareRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AsyncImage(url: share.posterURL.flatMap { URL(string: $0) }) { phase in
+            CachedAsyncImage(url: share.posterURL.flatMap { URL(string: $0) }) { phase in
                 switch phase {
                 case .success(let image):
                     image.resizable().aspectRatio(2/3, contentMode: .fill)

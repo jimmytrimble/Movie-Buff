@@ -13,6 +13,9 @@ struct FriendController: RouteCollection {
         friends.delete(":friendshipID", use: removeOrDecline)
         friends.get("users", ":userID", "movies", use: friendSavedMovies)
         friends.post("users", ":userID", "share", use: shareMovie)
+        friends.get("users", ":userID", "shared-list", use: sharedList)
+        friends.post("users", ":userID", "shared-list", use: addSharedListItem)
+        friends.delete("users", ":userID", "shared-list", ":imdbID", use: removeSharedListItem)
 
         let shares = premium.grouped("shares")
         shares.get(use: listShares)
@@ -249,6 +252,116 @@ struct FriendController: RouteCollection {
             .sort(\.$addedAt, .descending)
             .all()
         return try movies.map { try SavedMovieDTO($0) }
+    }
+
+    // MARK: - Shared watchlist ("Our List")
+
+    @Sendable
+    func sharedList(req: Request) async throws -> [SharedListItemDTO] {
+        let user = try req.auth.require(User.self)
+        let userID = try user.requireID()
+        guard let friendID = req.parameters.get("userID", as: UUID.self) else {
+            throw Abort(.badRequest, reason: "Invalid userID")
+        }
+        try await requireAcceptedFriendship(userID: userID, otherID: friendID, on: req.db)
+
+        let (a, b) = SharedListItem.normalizedPair(userID, friendID)
+        let items = try await SharedListItem.query(on: req.db)
+            .filter(\.$userA.$id == a)
+            .filter(\.$userB.$id == b)
+            .with(\.$addedBy)
+            .sort(\.$createdAt, .descending)
+            .all()
+        return try items.map { try Self.makeSharedListItemDTO($0) }
+    }
+
+    @Sendable
+    func addSharedListItem(req: Request) async throws -> SharedListItemDTO {
+        let user = try req.auth.require(User.self)
+        let userID = try user.requireID()
+        guard let friendID = req.parameters.get("userID", as: UUID.self) else {
+            throw Abort(.badRequest, reason: "Invalid userID")
+        }
+        let body = try req.content.decode(AddSharedListItemRequest.self)
+        guard !body.imdbID.isEmpty, !body.title.isEmpty, body.title.count <= 300 else {
+            throw Abort(.badRequest, reason: "Invalid movie")
+        }
+        try await requireAcceptedFriendship(userID: userID, otherID: friendID, on: req.db)
+
+        let (a, b) = SharedListItem.normalizedPair(userID, friendID)
+        // Already on the list (either friend added it) — return the existing row.
+        if let existing = try await SharedListItem.query(on: req.db)
+            .filter(\.$userA.$id == a)
+            .filter(\.$userB.$id == b)
+            .filter(\.$imdbID == body.imdbID)
+            .with(\.$addedBy)
+            .first()
+        {
+            return try Self.makeSharedListItemDTO(existing)
+        }
+
+        let item = SharedListItem(
+            pair: (userID, friendID),
+            addedByID: userID,
+            imdbID: body.imdbID,
+            title: body.title,
+            year: body.year,
+            posterURL: body.posterURL
+        )
+        try await item.save(on: req.db)
+
+        await PushService.sendSharedListAdd(
+            recipientID: friendID,
+            adderDisplayName: user.displayName,
+            adderID: userID,
+            movieTitle: item.title,
+            imdbID: item.imdbID,
+            on: req
+        )
+
+        return SharedListItemDTO(
+            id: try item.requireID(),
+            imdbID: item.imdbID,
+            title: item.title,
+            year: item.year,
+            posterURL: item.posterURL,
+            addedByID: userID,
+            addedByName: user.displayName,
+            createdAt: item.createdAt
+        )
+    }
+
+    @Sendable
+    func removeSharedListItem(req: Request) async throws -> HTTPStatus {
+        let user = try req.auth.require(User.self)
+        let userID = try user.requireID()
+        guard let friendID = req.parameters.get("userID", as: UUID.self),
+              let imdbID = req.parameters.get("imdbID") else {
+            throw Abort(.badRequest, reason: "Invalid parameters")
+        }
+        try await requireAcceptedFriendship(userID: userID, otherID: friendID, on: req.db)
+
+        // Either friend can remove any item — it's a shared list.
+        let (a, b) = SharedListItem.normalizedPair(userID, friendID)
+        try await SharedListItem.query(on: req.db)
+            .filter(\.$userA.$id == a)
+            .filter(\.$userB.$id == b)
+            .filter(\.$imdbID == imdbID)
+            .delete()
+        return .noContent
+    }
+
+    private static func makeSharedListItemDTO(_ item: SharedListItem) throws -> SharedListItemDTO {
+        SharedListItemDTO(
+            id: try item.requireID(),
+            imdbID: item.imdbID,
+            title: item.title,
+            year: item.year,
+            posterURL: item.posterURL,
+            addedByID: item.$addedBy.id,
+            addedByName: item.addedBy.displayName,
+            createdAt: item.createdAt
+        )
     }
 
     // MARK: - Sharing

@@ -112,6 +112,16 @@ struct JoinRoomResponse: Content {
 
 // MARK: - Premiere Nights
 
+struct MyPremiereDTO: Content {
+    let id: UUID
+    let movieTitle: String
+    let imdbID: String?
+    let posterURL: String?
+    let startsAt: Date
+    let communityID: UUID
+    let communityName: String
+}
+
 struct CommunityEventDTO: Content {
     let id: UUID
     let movieTitle: String
