@@ -233,6 +233,15 @@ struct FriendController: RouteCollection {
             }
             .delete()
 
+        // Consent doesn't survive an unfriend: drop the pair's SharedList row so
+        // re-friending later requires a fresh invite/accept before the old list
+        // (whose items stay dormant in shared_list_items) comes back.
+        let (pairA, pairB) = SharedListItem.normalizedPair(requesterID, addresseeID)
+        try await SharedList.query(on: req.db)
+            .filter(\.$userA.$id == pairA)
+            .filter(\.$userB.$id == pairB)
+            .delete()
+
         try await friendship.delete(on: req.db)
         return .noContent
     }
@@ -276,6 +285,53 @@ struct FriendController: RouteCollection {
         return user.displayName
     }
 
+    /// Current state as the caller sees it, with items loaded when accepted —
+    /// so idempotent request/respond replies never blank out a populated list.
+    private func sharedListStateDTO(
+        _ list: SharedList?,
+        userID: UUID,
+        friendID: UUID,
+        on db: any Database
+    ) async throws -> SharedListStateDTO {
+        guard let list else {
+            return SharedListStateDTO(status: "none", requestedByMe: false, items: [])
+        }
+        let requestedByMe = list.$requestedBy.id == userID
+        guard list.isAccepted else {
+            return SharedListStateDTO(status: list.status, requestedByMe: requestedByMe, items: [])
+        }
+        let (a, b) = SharedListItem.normalizedPair(userID, friendID)
+        let items = try await SharedListItem.query(on: db)
+            .filter(\.$userA.$id == a)
+            .filter(\.$userB.$id == b)
+            .with(\.$addedBy)
+            .sort(\.$createdAt, .descending)
+            .all()
+        return SharedListStateDTO(
+            status: "accepted",
+            requestedByMe: requestedByMe,
+            items: try items.map { try Self.makeSharedListItemDTO($0) }
+        )
+    }
+
+    /// Both sides have signalled they want the list — flip it live and tell the
+    /// one who asked first.
+    private func acceptSharedList(_ list: SharedList, acceptor: User, on req: Request) async throws {
+        list.status = SharedList.Status.accepted.rawValue
+        try await list.save(on: req.db)
+        let requesterID = list.$requestedBy.id
+        if requesterID != (try acceptor.requireID()) {
+            await ModerationService.notify(
+                userID: requesterID,
+                type: "shared_list_accepted",
+                title: "\(Self.inviteLabel(for: acceptor)) accepted your shared list",
+                body: "Your shared watchlist is live — start adding movies from their profile.",
+                communityID: nil,
+                on: req
+            )
+        }
+    }
+
     @Sendable
     func sharedList(req: Request) async throws -> SharedListStateDTO {
         let user = try req.auth.require(User.self)
@@ -284,34 +340,17 @@ struct FriendController: RouteCollection {
             throw Abort(.badRequest, reason: "Invalid userID")
         }
         try await requireAcceptedFriendship(userID: userID, otherID: friendID, on: req.db)
-
-        guard let list = try await findSharedList(userID: userID, friendID: friendID, on: req.db) else {
-            return SharedListStateDTO(status: "none", requestedByMe: false, items: [])
-        }
-        guard list.isAccepted else {
-            return SharedListStateDTO(
-                status: "pending",
-                requestedByMe: list.$requestedBy.id == userID,
-                items: []
-            )
-        }
-
-        let (a, b) = SharedListItem.normalizedPair(userID, friendID)
-        let items = try await SharedListItem.query(on: req.db)
-            .filter(\.$userA.$id == a)
-            .filter(\.$userB.$id == b)
-            .with(\.$addedBy)
-            .sort(\.$createdAt, .descending)
-            .all()
-        return SharedListStateDTO(
-            status: "accepted",
-            requestedByMe: list.$requestedBy.id == userID,
-            items: try items.map { try Self.makeSharedListItemDTO($0) }
-        )
+        let list = try await findSharedList(userID: userID, friendID: friendID, on: req.db)
+        return try await sharedListStateDTO(list, userID: userID, friendID: friendID, on: req.db)
     }
 
-    /// Invite a friend to start a shared list. Idempotent: an existing invite
-    /// (either direction) or accepted list is returned as the current state.
+    /// Invite a friend to start a shared list. Idempotent, and consent-aware:
+    /// - no row → create pending + notify the friend
+    /// - pending, I'm the requester → current state (no repeat notification)
+    /// - pending, I'm the invitee → counts as accepting (both sides want it)
+    /// - declined, I'm the requester → current state (NO re-invite spam)
+    /// - declined, I'm the decliner → I changed my mind; accepts immediately
+    /// - accepted → current state with items
     @Sendable
     func requestSharedList(req: Request) async throws -> SharedListStateDTO {
         let user = try req.auth.require(User.self)
@@ -325,15 +364,22 @@ struct FriendController: RouteCollection {
         try await requireAcceptedFriendship(userID: userID, otherID: friendID, on: req.db)
 
         if let existing = try await findSharedList(userID: userID, friendID: friendID, on: req.db) {
-            return SharedListStateDTO(
-                status: existing.isAccepted ? "accepted" : "pending",
-                requestedByMe: existing.$requestedBy.id == userID,
-                items: []
-            )
+            // The non-requester asking for the list = mutual consent → accept.
+            if !existing.isAccepted, existing.$requestedBy.id != userID {
+                try await acceptSharedList(existing, acceptor: user, on: req)
+            }
+            return try await sharedListStateDTO(existing, userID: userID, friendID: friendID, on: req.db)
         }
 
         let list = SharedList(pair: (userID, friendID), requestedByID: userID)
-        try await list.save(on: req.db)
+        do {
+            try await list.save(on: req.db)
+        } catch {
+            // Lost a race with a concurrent request (unique pair index) —
+            // fall back to whatever row won.
+            let existing = try await findSharedList(userID: userID, friendID: friendID, on: req.db)
+            return try await sharedListStateDTO(existing, userID: userID, friendID: friendID, on: req.db)
+        }
 
         await ModerationService.notify(
             userID: friendID,
@@ -346,8 +392,11 @@ struct FriendController: RouteCollection {
         return SharedListStateDTO(status: "pending", requestedByMe: true, items: [])
     }
 
-    /// Accept or decline a pending shared-list invite. Only the invited friend
-    /// (not the requester) can respond; declining removes the invite quietly.
+    /// Respond to a shared-list invite.
+    /// Invitee: accept → live (+ notify requester); decline → row kept as
+    /// "declined" so repeat invites can't spam them. Requester: accept:false
+    /// withdraws their own pending invite. Accepting an already-accepted list
+    /// is idempotent (second device / retried request).
     @Sendable
     func respondSharedList(req: Request) async throws -> SharedListStateDTO {
         let user = try req.auth.require(User.self)
@@ -358,30 +407,30 @@ struct FriendController: RouteCollection {
         let body = try req.content.decode(RespondSharedListRequest.self)
         try await requireAcceptedFriendship(userID: userID, otherID: friendID, on: req.db)
 
-        guard let list = try await findSharedList(userID: userID, friendID: friendID, on: req.db),
-              !list.isAccepted else {
-            throw Abort(.notFound, reason: "There's no pending shared list invite here")
+        guard let list = try await findSharedList(userID: userID, friendID: friendID, on: req.db) else {
+            throw Abort(.notFound, reason: "There's no shared list invite here")
         }
-        guard list.$requestedBy.id != userID else {
-            throw Abort(.badRequest, reason: "Waiting on your friend — they have to accept your invite")
+        if list.isAccepted {
+            // Already live (accepted elsewhere / retried accept) — not an error.
+            return try await sharedListStateDTO(list, userID: userID, friendID: friendID, on: req.db)
         }
 
-        if body.accept {
-            list.status = SharedList.Status.accepted.rawValue
-            try await list.save(on: req.db)
-            await ModerationService.notify(
-                userID: friendID,
-                type: "shared_list_accepted",
-                title: "\(Self.inviteLabel(for: user)) accepted your shared list",
-                body: "Your shared watchlist is live — start adding movies from their profile.",
-                communityID: nil,
-                on: req
-            )
-            return SharedListStateDTO(status: "accepted", requestedByMe: false, items: [])
-        } else {
+        if list.$requestedBy.id == userID {
+            guard !body.accept else {
+                throw Abort(.badRequest, reason: "Waiting on your friend — they have to accept your invite")
+            }
+            // Withdraw my own invite.
             try await list.delete(on: req.db)
             return SharedListStateDTO(status: "none", requestedByMe: false, items: [])
         }
+
+        if body.accept {
+            try await acceptSharedList(list, acceptor: user, on: req)
+        } else {
+            list.status = SharedList.Status.declined.rawValue
+            try await list.save(on: req.db)
+        }
+        return try await sharedListStateDTO(list, userID: userID, friendID: friendID, on: req.db)
     }
 
     @Sendable

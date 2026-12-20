@@ -15,9 +15,10 @@ struct SharedWatchlistView: View {
     @Environment(AuthStore.self) private var auth
 
     @State private var items: [SharedListItemDTO] = []
-    @State private var listStatus = "none"      // "none" | "pending" | "accepted"
+    @State private var listStatus = "none"      // "none" | "pending" | "declined" | "accepted"
     @State private var requestedByMe = false
     @State private var isLoading = true
+    @State private var loadFailed = false
     @State private var isWorking = false
     @State private var showingAdd = false
 
@@ -29,10 +30,16 @@ struct SharedWatchlistView: View {
             Group {
                 if isLoading {
                     ScrollView { ListRowSkeleton(rows: 6).padding() }
+                } else if loadFailed {
+                    // Never guess a state on a failed load — a populated list
+                    // must not masquerade as "start a list?".
+                    retryState
                 } else if listStatus == "accepted" {
                     if items.isEmpty { emptyState } else { list }
                 } else if listStatus == "pending" {
                     if requestedByMe { waitingState } else { inviteReceivedState }
+                } else if listStatus == "declined", requestedByMe {
+                    declinedState
                 } else {
                     startState
                 }
@@ -104,7 +111,7 @@ struct SharedWatchlistView: View {
         .padding(.top, 80)
     }
 
-    /// Invite sent — waiting on the friend.
+    /// Invite sent — waiting on the friend, with a way to take it back.
     private var waitingState: some View {
         VStack(spacing: 14) {
             Image(systemName: "paperplane.circle.fill")
@@ -115,6 +122,65 @@ struct SharedWatchlistView: View {
             Text("\(friendName) got a notification about your shared list. As soon as they accept, you can both start adding movies here.")
                 .font(.footnote).foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center).padding(.horizontal, 36)
+            Button {
+                Task { await respond(accept: false) }   // requester + accept:false = withdraw
+            } label: {
+                if isWorking {
+                    ProgressView().tint(Theme.textSecondary)
+                } else {
+                    Text("Cancel Invite")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(Theme.fill, in: Capsule())
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(isWorking)
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 80)
+    }
+
+    /// They passed — no re-invite button, so declines actually stick.
+    private var declinedState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "moon.zzz.fill")
+                .font(.system(size: 52)).foregroundStyle(Theme.textTertiary)
+            Text("\(friendName) passed for now")
+                .font(.headline).foregroundStyle(Theme.textPrimary)
+            Text("No shared list this time. If they change their mind, they can start one from their side any time.")
+                .font(.footnote).foregroundStyle(Theme.textSecondary)
+                .multilineTextAlignment(.center).padding(.horizontal, 36)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 80)
+    }
+
+    /// Load failed — offer retry instead of guessing a state.
+    private var retryState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.system(size: 52)).foregroundStyle(Theme.textTertiary)
+            Text("Couldn't load Our List")
+                .font(.headline).foregroundStyle(Theme.textPrimary)
+            Text("Check your connection and try again — your list is safe.")
+                .font(.footnote).foregroundStyle(Theme.textSecondary)
+                .multilineTextAlignment(.center).padding(.horizontal, 36)
+            Button {
+                Task {
+                    isLoading = true
+                    await load()
+                }
+            } label: {
+                Label("Try Again", systemImage: "arrow.clockwise")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 18).padding(.vertical, 10)
+                    .background(Theme.surface, in: Capsule())
+                    .foregroundStyle(Theme.textPrimary)
+            }
+            .buttonStyle(.plain)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 80)
@@ -250,7 +316,9 @@ struct SharedWatchlistView: View {
     private func load() async {
         do {
             apply(try await friendService.sharedList(with: friendID))
+            loadFailed = false
         } catch {
+            loadFailed = true
             Toasts.shared.showError(error)
         }
         isLoading = false
@@ -266,9 +334,17 @@ struct SharedWatchlistView: View {
         isWorking = true
         defer { isWorking = false }
         do {
-            apply(try await friendService.requestSharedList(with: friendID))
+            let state = try await friendService.requestSharedList(with: friendID)
+            apply(state)
             Haptics.light()
-            Toasts.shared.show("Invite sent to \(friendName).", icon: "paperplane")
+            // Only claim an invite went out when one actually did — the server
+            // may instead report an existing invite, or flip straight to
+            // accepted when both sides have asked.
+            if state.status == "pending", state.requestedByMe {
+                Toasts.shared.show("Invite sent to \(friendName).", icon: "paperplane")
+            } else if state.status == "accepted" {
+                Toasts.shared.show("You and \(friendName) now share a list 🎬", icon: "rectangle.stack.badge.person.crop")
+            }
         } catch {
             Toasts.shared.showError(error)
         }

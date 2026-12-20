@@ -11,6 +11,10 @@ final class SharedList: Model, @unchecked Sendable {
     enum Status: String, Codable {
         case pending
         case accepted
+        /// Kept (not deleted) so the requester can't spam fresh invites; the
+        /// decliner can revive the list from their side, which counts as
+        /// mutual consent and accepts it immediately.
+        case declined
     }
 
     @ID(key: .id) var id: UUID?

@@ -110,6 +110,7 @@ nonisolated struct CreateCommunityPartyRequest: Codable {
 nonisolated struct UserNotificationDTO: Codable, Identifiable, Hashable {
     let id: UUID
     /// "community_report" | "proposal_review" | "proposal_decision"
+    /// | "shared_list_request" | "shared_list_accepted"
     let type: String
     let title: String
     let body: String
@@ -288,7 +289,7 @@ nonisolated struct SharedListItemDTO: Codable, Identifiable, Hashable {
     let createdAt: Date?
 }
 
-/// Shared-list state with a friend: "none" | "pending" | "accepted".
+/// Shared-list state with a friend: "none" | "pending" | "declined" | "accepted".
 /// Items are only populated once accepted.
 nonisolated struct SharedListStateDTO: Codable, Hashable {
     let status: String
