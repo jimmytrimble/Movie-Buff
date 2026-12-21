@@ -58,6 +58,7 @@ public func configure(_ app: Application) async throws {
     app.migrations.add(CreateSharedList())
     app.migrations.add(AddUserShowActivityFaces())
     app.migrations.add(CreateCommunityBoard())
+    app.migrations.add(EnhanceCommunityBoard())
     app.migrations.add(SeedOfficialCommunities())
 
     // Always run pending migrations at boot. Fluent tracks which ones have already run,

@@ -83,6 +83,8 @@ nonisolated struct CommunityPostDTO: Codable, Identifiable, Hashable {
     let body: String
     let authorID: UUID
     let authorName: String
+    /// "owner" / "moderator" flair; nil for regular members.
+    let authorRole: String?
     let isPinned: Bool
     let likeCount: Int
     let commentCount: Int
@@ -90,14 +92,31 @@ nonisolated struct CommunityPostDTO: Codable, Identifiable, Hashable {
     let isMine: Bool
     /// Caller can pin/remove posts here (community moderator/owner or app admin).
     let canModerate: Bool
+    /// Optional movie attachment.
+    let imdbID: String?
+    let movieTitle: String?
+    let movieYear: String?
+    let moviePoster: String?
+    /// Set once the author has edited the post.
+    let editedAt: Date?
     let createdAt: Date?
+
+    var attachedMovie: MovieSummary? {
+        guard let imdbID, let movieTitle else { return nil }
+        return MovieSummary(title: movieTitle, year: movieYear, imdbID: imdbID, type: nil, poster: moviePoster)
+    }
 }
 
 nonisolated struct CommunityPostCommentDTO: Codable, Identifiable, Hashable {
     let id: UUID
+    /// Top-level comment this reply belongs to; nil for top-level comments.
+    let parentID: UUID?
     let authorID: UUID
     let authorName: String
+    let authorRole: String?
     let body: String
+    let likeCount: Int
+    let likedByMe: Bool
     let createdAt: Date?
     let isMine: Bool
     let canDelete: Bool
@@ -106,10 +125,20 @@ nonisolated struct CommunityPostCommentDTO: Codable, Identifiable, Hashable {
 nonisolated struct CreateCommunityPostRequest: Codable {
     let title: String
     let body: String
+    let imdbID: String?
+    let movieTitle: String?
+    let movieYear: String?
+    let moviePoster: String?
+}
+
+nonisolated struct EditCommunityPostRequest: Codable {
+    let title: String
+    let body: String
 }
 
 nonisolated struct CreateCommunityPostCommentRequest: Codable {
     let body: String
+    let parentID: UUID?
 }
 
 /// A community member with their role, for the members sheet.

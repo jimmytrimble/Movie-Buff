@@ -2,17 +2,28 @@ import SwiftUI
 
 // MARK: - Community board (forum)
 
+/// Sort for the board feed. Likes only — there is deliberately no down-vote.
+private enum BoardSort: String, CaseIterable, Identifiable {
+    case newest
+    case top
+    var id: String { rawValue }
+    var label: String { self == .newest ? "Newest" : "Top" }
+    var icon: String { self == .newest ? "clock" : "heart.fill" }
+}
+
 /// Reddit-style board for a community: pinned + recent posts members can like,
-/// comment on, and (for moderators/owners) pin or remove.
+/// comment on (with one level of replies), and (for moderators/owners) pin or remove.
 struct CommunityBoardView: View {
     let community: CommunityDTO
 
     @State private var posts: [CommunityPostDTO] = []
+    @State private var sort: BoardSort = .newest
     @State private var isLoading = false
     @State private var isLoadingMore = false
     @State private var hasMore = true
     @State private var errorMessage: String?
     @State private var showingComposer = false
+    @State private var editTarget: CommunityPostDTO?
 
     private let service = CommunityService()
 
@@ -20,42 +31,47 @@ struct CommunityBoardView: View {
         ZStack {
             Theme.backgroundGradient.ignoresSafeArea()
 
-            if posts.isEmpty {
-                if isLoading {
-                    ProgressView().tint(Theme.textSecondary)
-                } else if let errorMessage {
-                    RetryErrorView(message: errorMessage) { Task { await loadFirstPage() } }
+            VStack(spacing: 0) {
+                sortBar
+                if posts.isEmpty {
+                    Spacer()
+                    if isLoading {
+                        ProgressView().tint(Theme.textSecondary)
+                    } else if let errorMessage {
+                        RetryErrorView(message: errorMessage) { Task { await loadFirstPage() } }
+                    } else {
+                        EmptyStateView(
+                            icon: "square.and.pencil",
+                            title: "No posts yet",
+                            message: "Kick off the board — share news, hot takes, or a watch recommendation.",
+                            actionTitle: "Write the first post",
+                            action: { showingComposer = true }
+                        )
+                    }
+                    Spacer()
                 } else {
-                    EmptyStateView(
-                        icon: "square.and.pencil",
-                        title: "No posts yet",
-                        message: "Kick off the board — share news, hot takes, or a watch recommendation.",
-                        actionTitle: "Write the first post",
-                        action: { showingComposer = true }
-                    )
-                }
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 12) {
-                        ForEach(posts) { post in
-                            NavigationLink(value: post) {
-                                CommunityPostCard(post: post)
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu { postMenu(for: post) }
-                            .task {
-                                if post.id == posts.last?.id, hasMore, !isLoadingMore {
-                                    await loadMore()
+                    ScrollView {
+                        LazyVStack(spacing: 12) {
+                            ForEach(posts) { post in
+                                NavigationLink(value: post) {
+                                    CommunityPostCard(post: post)
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu { postMenu(for: post) }
+                                .task {
+                                    if post.id == posts.last?.id, sort == .newest, hasMore, !isLoadingMore {
+                                        await loadMore()
+                                    }
                                 }
                             }
+                            if isLoadingMore {
+                                ProgressView().tint(Theme.textSecondary).padding(16)
+                            }
                         }
-                        if isLoadingMore {
-                            ProgressView().tint(Theme.textSecondary).padding(16)
-                        }
+                        .padding()
                     }
-                    .padding()
+                    .refreshable { await loadFirstPage() }
                 }
-                .refreshable { await loadFirstPage() }
             }
         }
         .navigationTitle("Board")
@@ -73,8 +89,13 @@ struct CommunityBoardView: View {
             }
         }
         .sheet(isPresented: $showingComposer) {
-            NewCommunityPostSheet(communityName: community.name) { title, body in
-                await createPost(title: title, body: body)
+            PostComposerSheet(communityName: community.name) { title, body, movie in
+                await createPost(title: title, body: body, movie: movie)
+            }
+        }
+        .sheet(item: $editTarget) { target in
+            PostComposerSheet(communityName: community.name, editing: target) { title, body, _ in
+                await editPost(target, title: title, body: body)
             }
         }
         .navigationDestination(for: CommunityPostDTO.self) { post in
@@ -84,13 +105,47 @@ struct CommunityBoardView: View {
                 posts.removeAll { $0.id == deletedID }
             }
         }
-        .task { if posts.isEmpty { await loadFirstPage() } }
+        .task(id: sort) { await loadFirstPage() }
+    }
+
+    /// Newest / Top toggle. Top ranks by likes — positivity only.
+    private var sortBar: some View {
+        HStack(spacing: 8) {
+            ForEach(BoardSort.allCases) { option in
+                Button {
+                    guard sort != option else { return }
+                    sort = option
+                    Haptics.light()
+                } label: {
+                    Label(option.label, systemImage: option.icon)
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(
+                            Capsule().fill(sort == option ? AnyShapeStyle(Theme.accentGradient)
+                                                          : AnyShapeStyle(Theme.fill))
+                        )
+                        .foregroundStyle(sort == option ? Theme.onAccent : Theme.textPrimary)
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer()
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 10)
     }
 
     // MARK: Post actions
 
     @ViewBuilder
     private func postMenu(for post: CommunityPostDTO) -> some View {
+        if post.isMine {
+            Button {
+                editTarget = post
+            } label: {
+                Label("Edit post", systemImage: "pencil")
+            }
+        }
         if post.canModerate {
             Button {
                 Task { await togglePin(post) }
@@ -126,8 +181,8 @@ struct CommunityBoardView: View {
         errorMessage = nil
         defer { isLoading = false }
         do {
-            posts = try await service.posts(community.id)
-            hasMore = !posts.isEmpty
+            posts = try await service.posts(community.id, sort: sort == .top ? "top" : nil)
+            hasMore = sort == .newest && !posts.isEmpty
         } catch {
             errorMessage = UserError.friendly(error)
         }
@@ -148,12 +203,23 @@ struct CommunityBoardView: View {
         }
     }
 
-    private func createPost(title: String, body: String) async {
+    private func createPost(title: String, body: String, movie: MovieSummary?) async {
         do {
-            let post = try await service.createPost(community.id, title: title, body: body)
+            let post = try await service.createPost(community.id, title: title, body: body, movie: movie)
             posts.insert(post, at: posts.prefix(while: { $0.isPinned }).count)
             Haptics.success()
             Toasts.shared.show("Posted to \(community.name)", icon: "checkmark.circle.fill")
+        } catch {
+            Toasts.shared.showError(error)
+        }
+    }
+
+    private func editPost(_ post: CommunityPostDTO, title: String, body: String) async {
+        do {
+            let updated = try await service.editPost(community.id, postID: post.id, title: title, body: body)
+            applyUpdate(updated)
+            Haptics.success()
+            Toasts.shared.show("Post updated", icon: "checkmark.circle.fill")
         } catch {
             Toasts.shared.showError(error)
         }
@@ -199,9 +265,79 @@ struct CommunityBoardView: View {
     }
 }
 
+// MARK: - Author flair
+
+/// Small Owner/Mod chip rendered beside author names on posts and comments.
+struct AuthorFlair: View {
+    let role: String?
+
+    var body: some View {
+        switch role {
+        case "owner":
+            Label("Owner", systemImage: "crown.fill")
+                .font(.system(size: 9, weight: .heavy))
+                .foregroundStyle(Theme.onAccent)
+                .padding(.horizontal, 6).padding(.vertical, 2.5)
+                .background(Theme.accentGradient, in: Capsule())
+        case "moderator":
+            Text("MOD")
+                .font(.system(size: 9, weight: .heavy))
+                .foregroundStyle(Theme.gold)
+                .padding(.horizontal, 6).padding(.vertical, 2.5)
+                .background(Theme.gold.opacity(0.14), in: Capsule())
+                .overlay(Capsule().stroke(Theme.gold.opacity(0.4), lineWidth: 1))
+        default:
+            EmptyView()
+        }
+    }
+}
+
+// MARK: - Movie attachment chip
+
+/// Compact movie card attached to a post: poster thumb + title/year.
+struct MovieAttachmentChip: View {
+    let movie: MovieSummary
+
+    var body: some View {
+        HStack(spacing: 10) {
+            CachedAsyncImage(url: movie.posterURL) { phase in
+                switch phase {
+                case .success(let image):
+                    image.resizable().aspectRatio(2/3, contentMode: .fill)
+                default:
+                    PosterPlaceholder(title: movie.title)
+                        .aspectRatio(2/3, contentMode: .fill)
+                }
+            }
+            .frame(width: 34, height: 51)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(movie.title)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                if let year = movie.year, !year.isEmpty {
+                    Text(year).font(.caption2).foregroundStyle(Theme.textSecondary)
+                }
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(Theme.textTertiary)
+        }
+        .padding(8)
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Theme.divider, lineWidth: 1)
+        )
+    }
+}
+
 // MARK: - Post card
 
-/// One post in the board list: pin badge, title, body preview, social footer.
+/// One post in the board list: pin badge, title, body preview, attachment, social footer.
 struct CommunityPostCard: View {
     let post: CommunityPostDTO
 
@@ -223,13 +359,21 @@ struct CommunityPostCard: View {
                     .lineLimit(3)
                     .multilineTextAlignment(.leading)
             }
-            HStack(spacing: 10) {
+            if let movie = post.attachedMovie {
+                MovieAttachmentChip(movie: movie)
+            }
+            HStack(spacing: 8) {
                 InitialAvatar(label: post.authorName, size: 20, singleInitial: true)
                 Text(post.authorName)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                AuthorFlair(role: post.authorRole)
                 if let when = post.createdAt?.boardRelativeLabel {
                     Text(when).font(.caption2).foregroundStyle(Theme.textTertiary)
+                }
+                if post.editedAt != nil {
+                    Text("(edited)").font(.caption2).foregroundStyle(Theme.textTertiary)
                 }
                 Spacer()
                 Label("\(post.likeCount)", systemImage: post.likedByMe ? "heart.fill" : "heart")
@@ -252,18 +396,23 @@ struct CommunityPostCard: View {
     }
 }
 
-// MARK: - Composer
+// MARK: - Composer (new + edit)
 
-struct NewCommunityPostSheet: View {
+struct PostComposerSheet: View {
     let communityName: String
-    let onSubmit: (String, String) async -> Void
+    /// When set, the sheet edits this post (title/body only — attachment stays).
+    var editing: CommunityPostDTO? = nil
+    let onSubmit: (String, String, MovieSummary?) async -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var body_ = ""
+    @State private var attachedMovie: MovieSummary?
     @State private var isPosting = false
+    @State private var showingMoviePicker = false
     @FocusState private var titleFocused: Bool
 
+    private var isEditing: Bool { editing != nil }
     private var canPost: Bool {
         title.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3
             && !body_.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -287,7 +436,7 @@ struct NewCommunityPostSheet: View {
                         .foregroundStyle(Theme.textPrimary)
                         .scrollContentBackground(.hidden)
                         .padding(8)
-                        .frame(minHeight: 160)
+                        .frame(minHeight: 150)
                         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
                         .overlay(alignment: .topLeading) {
                             if body_.isEmpty {
@@ -299,11 +448,39 @@ struct NewCommunityPostSheet: View {
                                     .allowsHitTesting(false)
                             }
                         }
+
+                    if !isEditing {
+                        if let movie = attachedMovie {
+                            HStack(spacing: 8) {
+                                MovieAttachmentChip(movie: movie)
+                                Button {
+                                    withAnimation(.snappy(duration: 0.2)) { attachedMovie = nil }
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.title3)
+                                        .foregroundStyle(Theme.textTertiary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        } else {
+                            Button {
+                                showingMoviePicker = true
+                            } label: {
+                                Label("Attach a movie or show", systemImage: "film")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(Theme.gold)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(Theme.gold.opacity(0.12), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                     Spacer()
                 }
                 .padding()
             }
-            .navigationTitle("New post")
+            .navigationTitle(isEditing ? "Edit post" : "New post")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -318,7 +495,8 @@ struct NewCommunityPostSheet: View {
                         Task {
                             await onSubmit(
                                 title.trimmingCharacters(in: .whitespacesAndNewlines),
-                                body_.trimmingCharacters(in: .whitespacesAndNewlines)
+                                body_.trimmingCharacters(in: .whitespacesAndNewlines),
+                                attachedMovie
                             )
                             isPosting = false
                             dismiss()
@@ -327,18 +505,109 @@ struct NewCommunityPostSheet: View {
                         if isPosting {
                             ProgressView().tint(Theme.accent)
                         } else {
-                            Text("Post").bold().foregroundStyle(canPost ? Theme.accent : Theme.textTertiary)
+                            Text(isEditing ? "Save" : "Post")
+                                .bold()
+                                .foregroundStyle(canPost ? Theme.accent : Theme.textTertiary)
                         }
                     }
                     .disabled(!canPost || isPosting)
                 }
             }
-            .onAppear { titleFocused = true }
+            .sheet(isPresented: $showingMoviePicker) {
+                BoardMoviePickerSheet { movie in
+                    attachedMovie = movie
+                }
+            }
+            .onAppear {
+                if let editing, title.isEmpty, body_.isEmpty {
+                    title = editing.title
+                    body_ = editing.body
+                }
+                titleFocused = true
+            }
         }
     }
 }
 
-// MARK: - Post detail (comments)
+/// Search-and-pick a movie to attach to a post.
+struct BoardMoviePickerSheet: View {
+    let onPick: (MovieSummary) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var results: [MovieSummary] = []
+    @State private var isSearching = false
+
+    private let service = MovieService()
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.backgroundGradient.ignoresSafeArea()
+                if results.isEmpty {
+                    if isSearching {
+                        ProgressView().tint(Theme.textSecondary)
+                    } else {
+                        EmptyStateView(
+                            icon: "film",
+                            title: query.isEmpty ? "Attach a movie" : "No matches",
+                            message: query.isEmpty
+                                ? "Search for the movie or show your post is about."
+                                : "Nothing found for \u{201C}\(query)\u{201D}."
+                        )
+                    }
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 8) {
+                            ForEach(results) { movie in
+                                Button {
+                                    onPick(movie)
+                                    dismiss()
+                                } label: {
+                                    MovieAttachmentChip(movie: movie)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding()
+                    }
+                }
+            }
+            .navigationTitle("Attach a movie")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .pinnedSearchable(text: $query, prompt: "Search movies & shows")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }.foregroundStyle(Theme.textSecondary)
+                }
+            }
+            .task(id: query) { await search() }
+        }
+    }
+
+    private func search() async {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard term.count >= 2 else {
+            results = []
+            return
+        }
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        guard !Task.isCancelled else { return }
+        isSearching = true
+        defer { isSearching = false }
+        do {
+            let response = try await service.search(query: term)
+            guard !Task.isCancelled else { return }
+            results = response.movies
+        } catch {
+            results = []
+        }
+    }
+}
+
+// MARK: - Post detail (threaded comments)
 
 struct CommunityPostDetailView: View {
     let community: CommunityDTO
@@ -351,9 +620,23 @@ struct CommunityPostDetailView: View {
     @State private var isLoading = false
     @State private var draft = ""
     @State private var isSending = false
+    @State private var replyTarget: CommunityPostCommentDTO?
+    @State private var showingEdit = false
+    @State private var movieDetail: MovieSummary?
     @FocusState private var inputFocused: Bool
 
     private let service = CommunityService()
+
+    /// Top-level comments in order. Replies whose root fell off the loaded page
+    /// are promoted to top-level so nothing silently disappears.
+    private var topLevel: [CommunityPostCommentDTO] {
+        let ids = Set(comments.map(\.id))
+        return comments.filter { $0.parentID == nil || !ids.contains($0.parentID!) }
+    }
+
+    private func replies(to comment: CommunityPostCommentDTO) -> [CommunityPostCommentDTO] {
+        comments.filter { $0.parentID == comment.id }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -373,8 +656,26 @@ struct CommunityPostDetailView: View {
                             .padding(.vertical, 20)
                     } else {
                         LazyVStack(alignment: .leading, spacing: 14) {
-                            ForEach(comments) { comment in
-                                commentRow(comment)
+                            ForEach(topLevel) { comment in
+                                VStack(alignment: .leading, spacing: 10) {
+                                    commentRow(comment)
+                                    let children = replies(to: comment)
+                                    if !children.isEmpty {
+                                        VStack(alignment: .leading, spacing: 10) {
+                                            ForEach(children) { reply in
+                                                commentRow(reply)
+                                            }
+                                        }
+                                        .padding(.leading, 14)
+                                        .overlay(alignment: .leading) {
+                                            Rectangle()
+                                                .fill(Theme.divider)
+                                                .frame(width: 2)
+                                                .clipShape(Capsule())
+                                        }
+                                        .padding(.leading, 15)
+                                    }
+                                }
                             }
                         }
                     }
@@ -393,6 +694,13 @@ struct CommunityPostDetailView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    if post.isMine {
+                        Button {
+                            showingEdit = true
+                        } label: {
+                            Label("Edit post", systemImage: "pencil")
+                        }
+                    }
                     if post.canModerate {
                         Button {
                             Task { await togglePin() }
@@ -420,6 +728,22 @@ struct CommunityPostDetailView: View {
                 }
             }
         }
+        .sheet(isPresented: $showingEdit) {
+            PostComposerSheet(communityName: community.name, editing: post) { title, body, _ in
+                await editPost(title: title, body: body)
+            }
+        }
+        .sheet(item: $movieDetail) { movie in
+            NavigationStack {
+                MovieDetailView(imdbID: movie.imdbID)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { movieDetail = nil }
+                                .foregroundStyle(Theme.accent)
+                        }
+                    }
+            }
+        }
         .task { await loadComments() }
     }
 
@@ -438,8 +762,12 @@ struct CommunityPostDetailView: View {
                 Text(post.authorName)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Theme.textSecondary)
+                AuthorFlair(role: post.authorRole)
                 if let when = post.createdAt?.boardRelativeLabel {
                     Text(when).font(.caption2).foregroundStyle(Theme.textTertiary)
+                }
+                if post.editedAt != nil {
+                    Text("(edited)").font(.caption2).foregroundStyle(Theme.textTertiary)
                 }
             }
             if !post.body.isEmpty {
@@ -447,6 +775,14 @@ struct CommunityPostDetailView: View {
                     .font(.subheadline)
                     .foregroundStyle(Theme.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let movie = post.attachedMovie {
+                Button {
+                    movieDetail = movie
+                } label: {
+                    MovieAttachmentChip(movie: movie)
+                }
+                .buttonStyle(.plain)
             }
             HStack(spacing: 16) {
                 Button {
@@ -469,11 +805,13 @@ struct CommunityPostDetailView: View {
     private func commentRow(_ comment: CommunityPostCommentDTO) -> some View {
         HStack(alignment: .top, spacing: 10) {
             InitialAvatar(label: comment.authorName, size: 30, singleInitial: true)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(comment.authorName)
                         .font(.caption.weight(.bold))
                         .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    AuthorFlair(role: comment.authorRole)
                     if let when = comment.createdAt?.boardRelativeLabel {
                         Text(when).font(.caption2).foregroundStyle(Theme.textTertiary)
                     }
@@ -482,6 +820,26 @@ struct CommunityPostDetailView: View {
                     .font(.footnote)
                     .foregroundStyle(Theme.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 14) {
+                    Button {
+                        Task { await toggleCommentLike(comment) }
+                    } label: {
+                        Label("\(comment.likeCount)", systemImage: comment.likedByMe ? "heart.fill" : "heart")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(comment.likedByMe ? Theme.gold : Theme.textSecondary)
+                    }
+                    .buttonStyle(.plain)
+                    Button {
+                        replyTarget = comment
+                        inputFocused = true
+                    } label: {
+                        Text("Reply")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, 1)
             }
             Spacer(minLength: 0)
         }
@@ -497,34 +855,60 @@ struct CommunityPostDetailView: View {
     }
 
     private var inputBar: some View {
-        HStack(spacing: 10) {
-            TextField("Add a comment…", text: $draft, axis: .vertical)
-                .font(.subheadline)
-                .lineLimit(1...4)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18))
-                .focused($inputFocused)
-            Button {
-                Task { await sendComment() }
-            } label: {
-                ZStack {
-                    Circle().fill(Theme.accentGradient).frame(width: 36, height: 36)
-                    if isSending {
-                        ProgressView().tint(Theme.onAccent)
-                    } else {
-                        Image(systemName: "arrow.up")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(Theme.onAccent)
+        VStack(spacing: 0) {
+            if let replyTarget {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrowshape.turn.up.left.fill")
+                        .font(.caption)
+                        .foregroundStyle(Theme.gold)
+                    Text("Replying to \(replyTarget.authorName)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                    Spacer()
+                    Button {
+                        self.replyTarget = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.body)
+                            .foregroundStyle(Theme.textTertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 6)
+                .background(Theme.surface)
+            }
+            HStack(spacing: 10) {
+                TextField(replyTarget == nil ? "Add a comment…" : "Write a reply…",
+                          text: $draft, axis: .vertical)
+                    .font(.subheadline)
+                    .lineLimit(1...4)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18))
+                    .focused($inputFocused)
+                Button {
+                    Task { await sendComment() }
+                } label: {
+                    ZStack {
+                        Circle().fill(Theme.accentGradient).frame(width: 36, height: 36)
+                        if isSending {
+                            ProgressView().tint(Theme.onAccent)
+                        } else {
+                            Image(systemName: "arrow.up")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(Theme.onAccent)
+                        }
                     }
                 }
+                .buttonStyle(.plain)
+                .disabled(isSending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .buttonStyle(.plain)
-            .disabled(isSending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            .background(Theme.background)
         }
-        .padding(.horizontal)
-        .padding(.vertical, 8)
-        .background(Theme.background)
     }
 
     // MARK: Actions
@@ -545,9 +929,18 @@ struct CommunityPostDetailView: View {
         isSending = true
         defer { isSending = false }
         do {
-            let comment = try await service.addPostComment(community.id, postID: post.id, body: text)
-            comments.append(comment)
+            let comment = try await service.addPostComment(
+                community.id, postID: post.id, body: text, parentID: replyTarget?.id
+            )
+            // Keep replies grouped under their thread; top-level goes to the end.
+            if let parentID = comment.parentID,
+               let anchor = comments.lastIndex(where: { $0.parentID == parentID || $0.id == parentID }) {
+                comments.insert(comment, at: anchor + 1)
+            } else {
+                comments.append(comment)
+            }
             draft = ""
+            replyTarget = nil
             Haptics.light()
         } catch {
             Toasts.shared.showError(error)
@@ -557,8 +950,22 @@ struct CommunityPostDetailView: View {
     private func deleteComment(_ comment: CommunityPostCommentDTO) async {
         do {
             try await service.deletePostComment(community.id, postID: post.id, commentID: comment.id)
-            comments.removeAll { $0.id == comment.id }
+            comments.removeAll { $0.id == comment.id || $0.parentID == comment.id }
             Haptics.warning()
+        } catch {
+            Toasts.shared.showError(error)
+        }
+    }
+
+    private func toggleCommentLike(_ comment: CommunityPostCommentDTO) async {
+        do {
+            let updated = try await service.toggleCommentLike(
+                community.id, postID: post.id, commentID: comment.id
+            )
+            if let index = comments.firstIndex(where: { $0.id == updated.id }) {
+                comments[index] = updated
+            }
+            Haptics.light()
         } catch {
             Toasts.shared.showError(error)
         }
@@ -581,6 +988,18 @@ struct CommunityPostDetailView: View {
             post = updated
             onUpdate(updated)
             Haptics.light()
+        } catch {
+            Toasts.shared.showError(error)
+        }
+    }
+
+    private func editPost(title: String, body: String) async {
+        do {
+            let updated = try await service.editPost(community.id, postID: post.id, title: title, body: body)
+            post = updated
+            onUpdate(updated)
+            Haptics.success()
+            Toasts.shared.show("Post updated", icon: "checkmark.circle.fill")
         } catch {
             Toasts.shared.showError(error)
         }

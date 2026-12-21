@@ -21,12 +21,14 @@ struct CommunityBoardController: RouteCollection {
         posts.get(use: list)
         posts.post(use: create)
         posts.get(":postID", use: get)
+        posts.patch(":postID", use: editPost)
         posts.delete(":postID", use: deletePost)
         posts.post(":postID", "pin", use: togglePin)
         posts.post(":postID", "like", use: toggleLike)
         posts.get(":postID", "comments", use: comments)
         posts.post(":postID", "comments", use: addComment)
         posts.delete(":postID", "comments", ":commentID", use: deleteComment)
+        posts.post(":postID", "comments", ":commentID", "like", use: toggleCommentLike)
 
         community.get("members", use: members)
         community.post("members", ":userID", "role", use: updateRole)
@@ -34,14 +36,36 @@ struct CommunityBoardController: RouteCollection {
 
     // MARK: - Posts
 
-    /// Board feed: pinned posts first, then newest. Paginated with `?before=<postID>`
-    /// (cursor on createdAt, pinned excluded from cursor pages so they only show once).
+    /// Board feed. Default: pinned posts first, then newest, paginated with
+    /// `?before=<postID>` (cursor on createdAt, pinned excluded from cursor pages
+    /// so they only show once). `?sort=top` instead returns the most-liked posts
+    /// (single page — no cursor).
     @Sendable
     func list(req: Request) async throws -> [CommunityPostDTO] {
         let ctx = try await load(req)
         try requireMember(ctx.membership)
 
         let hidden = try await hiddenUserIDs(for: ctx.userID, on: req.db)
+
+        if req.query[String.self, at: "sort"] == "top" {
+            // Rank the 150 most recent posts by like count; likes only — positivity.
+            var recent = try await CommunityPost.query(on: req.db)
+                .filter(\.$community.$id == ctx.community.requireID())
+                .with(\.$author)
+                .sort(\.$createdAt, .descending)
+                .limit(150)
+                .all()
+            recent.removeAll { hidden.contains($0.$author.id) }
+            let dtos = try await decorate(recent, ctx: ctx, on: req.db)
+            return dtos
+                .sorted {
+                    if $0.likeCount != $1.likeCount { return $0.likeCount > $1.likeCount }
+                    return ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast)
+                }
+                .prefix(50)
+                .map { $0 }
+        }
+
         var posts: [CommunityPost] = []
 
         var query = try CommunityPost.query(on: req.db)
@@ -106,8 +130,51 @@ struct CommunityBoardController: RouteCollection {
             title: title,
             body: text
         )
+
+        // Optional movie attachment: id + title travel together or not at all.
+        let imdbID = body.imdbID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let movieTitle = body.movieTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !imdbID.isEmpty || !movieTitle.isEmpty {
+            guard !imdbID.isEmpty, !movieTitle.isEmpty,
+                  imdbID.count <= 20, movieTitle.count <= 200 else {
+                throw Abort(.badRequest, reason: "That movie attachment looks off — pick it again.")
+            }
+            post.imdbID = imdbID
+            post.movieTitle = movieTitle
+            post.movieYear = (body.movieYear?.prefix(10)).map(String.init)
+            post.moviePoster = (body.moviePoster?.prefix(500)).map(String.init)
+        }
+
         try await post.save(on: req.db)
         post.$author.value = ctx.user
+        return try await decorate([post], ctx: ctx, on: req.db).first!
+    }
+
+    /// Author-only edit of title/body; stamps `editedAt` for the "(edited)" label.
+    @Sendable
+    func editPost(req: Request) async throws -> CommunityPostDTO {
+        let ctx = try await load(req)
+        try requireMember(ctx.membership)
+        let post = try await findPost(req, in: ctx.community)
+        guard post.$author.id == ctx.userID else {
+            throw Abort(.forbidden, reason: "Only the author can edit this post.")
+        }
+        let body = try req.content.decode(EditCommunityPostRequest.self)
+        let title = body.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = body.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (3...maxTitleLength).contains(title.count) else {
+            throw Abort(.badRequest, reason: "Give your post a title (3–\(maxTitleLength) characters).")
+        }
+        guard (1...maxBodyLength).contains(text.count) else {
+            throw Abort(.badRequest, reason: "Posts can be up to \(maxBodyLength) characters.")
+        }
+        if let violation = ChatContentFilter.firstViolation(in: title + " " + text) {
+            throw Abort(.badRequest, reason: violation)
+        }
+        post.title = title
+        post.body = text
+        post.editedAt = Date()
+        try await post.save(on: req.db)
         return try await decorate([post], ctx: ctx, on: req.db).first!
     }
 
@@ -175,22 +242,10 @@ struct CommunityBoardController: RouteCollection {
             query = query.filter(\.$createdAt < refDate)
         }
 
-        let moderator = canModerate(ctx)
         let comments = try await query.limit(commentPageSize).all()
-        return try comments
             .filter { !hidden.contains($0.$author.id) }
             .reversed()
-            .map { comment in
-                CommunityPostCommentDTO(
-                    id: try comment.requireID(),
-                    authorID: comment.$author.id,
-                    authorName: comment.author.displayName,
-                    body: comment.body,
-                    createdAt: comment.createdAt,
-                    isMine: comment.$author.id == ctx.userID,
-                    canDelete: comment.$author.id == ctx.userID || moderator
-                )
-            }
+        return try await decorateComments(Array(comments), ctx: ctx, on: req.db)
     }
 
     @Sendable
@@ -208,37 +263,79 @@ struct CommunityBoardController: RouteCollection {
             throw Abort(.badRequest, reason: violation)
         }
 
+        // Replies nest exactly one level: replying to a reply re-anchors to its root.
+        var parentID: UUID? = nil
+        var parentAuthorID: UUID? = nil
+        if let requestedParent = body.parentID {
+            guard let parent = try await CommunityPostComment.query(on: req.db)
+                .filter(\.$id == requestedParent)
+                .filter(\.$post.$id == post.requireID())
+                .first() else {
+                throw Abort(.notFound, reason: "That comment is gone.")
+            }
+            parentID = parent.$parent.id ?? parent.id
+            parentAuthorID = parent.$author.id
+        }
+
         let comment = CommunityPostComment(
             postID: try post.requireID(),
             authorID: ctx.userID,
-            body: text
+            body: text,
+            parentID: parentID
         )
         try await comment.save(on: req.db)
+        comment.$author.value = ctx.user
 
-        // Let the post author know (unless they commented on their own post).
-        if post.$author.id != ctx.userID {
-            let hidden = try await hiddenUserIDs(for: ctx.userID, on: req.db)
-            if !hidden.contains(post.$author.id) {
-                await ModerationService.notify(
-                    userID: post.$author.id,
-                    type: "community_post_comment",
-                    title: "\(ctx.user.displayName) commented on \"\(String(post.title.prefix(60)))\"",
-                    body: String(text.prefix(200)),
-                    communityID: try ctx.community.requireID(),
-                    on: req
-                )
-            }
+        // Notify the post author and (for replies) the comment author — once each,
+        // never yourself, never across a block.
+        let hidden = try await hiddenUserIDs(for: ctx.userID, on: req.db)
+        var recipients: [UUID: String] = [:]
+        if post.$author.id != ctx.userID, !hidden.contains(post.$author.id) {
+            recipients[post.$author.id] = "\(ctx.user.displayName) commented on \"\(String(post.title.prefix(60)))\""
+        }
+        if let parentAuthorID, parentAuthorID != ctx.userID, !hidden.contains(parentAuthorID) {
+            recipients[parentAuthorID] = "\(ctx.user.displayName) replied to your comment on \"\(String(post.title.prefix(60)))\""
+        }
+        for (recipient, title) in recipients {
+            await ModerationService.notify(
+                userID: recipient,
+                type: "community_post_comment",
+                title: title,
+                body: String(text.prefix(200)),
+                communityID: try ctx.community.requireID(),
+                on: req
+            )
         }
 
-        return CommunityPostCommentDTO(
-            id: try comment.requireID(),
-            authorID: ctx.userID,
-            authorName: ctx.user.displayName,
-            body: text,
-            createdAt: comment.createdAt,
-            isMine: true,
-            canDelete: true
-        )
+        return try await decorateComments([comment], ctx: ctx, on: req.db).first!
+    }
+
+    /// Toggle a like on a comment. Likes only — positivity.
+    @Sendable
+    func toggleCommentLike(req: Request) async throws -> CommunityPostCommentDTO {
+        let ctx = try await load(req)
+        try requireMember(ctx.membership)
+        let post = try await findPost(req, in: ctx.community)
+        guard let commentID = req.parameters.get("commentID", as: UUID.self) else {
+            throw Abort(.badRequest, reason: "Invalid commentID")
+        }
+        guard let comment = try await CommunityPostComment.query(on: req.db)
+            .filter(\.$id == commentID)
+            .filter(\.$post.$id == post.requireID())
+            .with(\.$author)
+            .first() else {
+            throw Abort(.notFound)
+        }
+
+        if let existing = try await CommunityPostCommentLike.query(on: req.db)
+            .filter(\.$comment.$id == commentID)
+            .filter(\.$user.$id == ctx.userID)
+            .first() {
+            try await existing.delete(on: req.db)
+        } else {
+            try await CommunityPostCommentLike(commentID: commentID, userID: ctx.userID).save(on: req.db)
+        }
+        return try await decorateComments([comment], ctx: ctx, on: req.db).first!
     }
 
     @Sendable
@@ -395,6 +492,7 @@ struct CommunityBoardController: RouteCollection {
         }
 
         let moderator = canModerate(ctx)
+        let roles = try await roleMap(for: posts.map { $0.$author.id }, ctx: ctx, on: db)
         return try posts.map { post in
             let id = try post.requireID()
             return CommunityPostDTO(
@@ -403,14 +501,80 @@ struct CommunityBoardController: RouteCollection {
                 body: post.body,
                 authorID: post.$author.id,
                 authorName: post.author.displayName,
+                authorRole: roles[post.$author.id],
                 isPinned: post.pinned,
                 likeCount: likeCounts[id] ?? 0,
                 commentCount: commentCounts[id] ?? 0,
                 likedByMe: mine.contains(id),
                 isMine: post.$author.id == ctx.userID,
                 canModerate: moderator,
+                imdbID: post.imdbID,
+                movieTitle: post.movieTitle,
+                movieYear: post.movieYear,
+                moviePoster: post.moviePoster,
+                editedAt: post.editedAt,
                 createdAt: post.createdAt
             )
+        }
+    }
+
+    /// Batch-decorates comments with like counts, caller flags, and author flair.
+    private func decorateComments(
+        _ comments: [CommunityPostComment],
+        ctx: Context,
+        on db: any Database
+    ) async throws -> [CommunityPostCommentDTO] {
+        guard !comments.isEmpty else { return [] }
+        let ids = comments.compactMap { $0.id }
+
+        let likes = try await CommunityPostCommentLike.query(on: db)
+            .filter(\.$comment.$id ~~ ids)
+            .all()
+        var likeCounts: [UUID: Int] = [:]
+        var mine: Set<UUID> = []
+        for like in likes {
+            likeCounts[like.$comment.id, default: 0] += 1
+            if like.$user.id == ctx.userID { mine.insert(like.$comment.id) }
+        }
+
+        let moderator = canModerate(ctx)
+        let roles = try await roleMap(for: comments.map { $0.$author.id }, ctx: ctx, on: db)
+        return try comments.map { comment in
+            let id = try comment.requireID()
+            return CommunityPostCommentDTO(
+                id: id,
+                parentID: comment.$parent.id,
+                authorID: comment.$author.id,
+                authorName: comment.author.displayName,
+                authorRole: roles[comment.$author.id],
+                body: comment.body,
+                likeCount: likeCounts[id] ?? 0,
+                likedByMe: mine.contains(id),
+                createdAt: comment.createdAt,
+                isMine: comment.$author.id == ctx.userID,
+                canDelete: comment.$author.id == ctx.userID || moderator
+            )
+        }
+    }
+
+    /// Owner/moderator flair per author (members return no entry).
+    private func roleMap(
+        for authorIDs: [UUID],
+        ctx: Context,
+        on db: any Database
+    ) async throws -> [UUID: String] {
+        let unique = Array(Set(authorIDs))
+        guard !unique.isEmpty else { return [:] }
+        let memberships = try await CommunityMembership.query(on: db)
+            .filter(\.$community.$id == ctx.community.requireID())
+            .filter(\.$user.$id ~~ unique)
+            .filter(\.$status == CommunityMemberStatus.active.rawValue)
+            .all()
+        return memberships.reduce(into: [:]) { out, membership in
+            if membership.role == CommunityRole.owner.rawValue
+                || membership.role == CommunityRole.moderator.rawValue {
+                out[membership.$user.id] = membership.role
+            }
         }
     }
 

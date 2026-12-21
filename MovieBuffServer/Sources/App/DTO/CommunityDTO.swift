@@ -175,6 +175,8 @@ struct CommunityPostDTO: Content {
     let body: String
     let authorID: UUID
     let authorName: String
+    /// The author's community role ("owner"/"moderator") for flair; nil for members.
+    let authorRole: String?
     let isPinned: Bool
     let likeCount: Int
     let commentCount: Int
@@ -182,19 +184,42 @@ struct CommunityPostDTO: Content {
     let isMine: Bool
     /// Caller may pin/remove any post here (community moderator/owner or app admin).
     let canModerate: Bool
+    /// Optional movie attachment.
+    let imdbID: String?
+    let movieTitle: String?
+    let movieYear: String?
+    let moviePoster: String?
+    /// Set once the author has edited the post.
+    let editedAt: Date?
     let createdAt: Date?
 }
 
 struct CreateCommunityPostRequest: Content {
     let title: String
     let body: String
+    /// Optional movie attachment (imdbID + movieTitle required together).
+    let imdbID: String?
+    let movieTitle: String?
+    let movieYear: String?
+    let moviePoster: String?
+}
+
+/// Author-only edit of title/body (attachment stays as posted).
+struct EditCommunityPostRequest: Content {
+    let title: String
+    let body: String
 }
 
 struct CommunityPostCommentDTO: Content {
     let id: UUID
+    /// Top-level comment this reply belongs to; nil for top-level comments.
+    let parentID: UUID?
     let authorID: UUID
     let authorName: String
+    let authorRole: String?
     let body: String
+    let likeCount: Int
+    let likedByMe: Bool
     let createdAt: Date?
     let isMine: Bool
     /// Author, community moderator/owner, or app admin.
@@ -203,6 +228,8 @@ struct CommunityPostCommentDTO: Content {
 
 struct CreateCommunityPostCommentRequest: Content {
     let body: String
+    /// Reply target: a top-level comment's id (replies-to-replies re-anchor to the root).
+    let parentID: UUID?
 }
 
 /// A community member with their role, for the manage-members sheet.

@@ -976,9 +976,10 @@ final class CommunityService {
 
     // MARK: Community board (forum)
 
-    func posts(_ communityID: UUID, before: UUID? = nil) async throws -> [CommunityPostDTO] {
+    func posts(_ communityID: UUID, before: UUID? = nil, sort: String? = nil) async throws -> [CommunityPostDTO] {
         var query: [URLQueryItem] = []
         if let before { query.append(URLQueryItem(name: "before", value: before.uuidString)) }
+        if let sort { query.append(URLQueryItem(name: "sort", value: sort)) }
         return try await client.request(
             path: "/communities/\(communityID.uuidString)/posts",
             query: query,
@@ -986,11 +987,27 @@ final class CommunityService {
         )
     }
 
-    func createPost(_ communityID: UUID, title: String, body: String) async throws -> CommunityPostDTO {
+    func createPost(_ communityID: UUID, title: String, body: String, movie: MovieSummary? = nil) async throws -> CommunityPostDTO {
         try await client.request(
             path: "/communities/\(communityID.uuidString)/posts",
             method: "POST",
-            body: CreateCommunityPostRequest(title: title, body: body),
+            body: CreateCommunityPostRequest(
+                title: title,
+                body: body,
+                imdbID: movie?.imdbID,
+                movieTitle: movie?.title,
+                movieYear: movie?.year,
+                moviePoster: movie?.poster.flatMap { $0 == "N/A" ? nil : $0 }
+            ),
+            authorized: true
+        )
+    }
+
+    func editPost(_ communityID: UUID, postID: UUID, title: String, body: String) async throws -> CommunityPostDTO {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/posts/\(postID.uuidString)",
+            method: "PATCH",
+            body: EditCommunityPostRequest(title: title, body: body),
             authorized: true
         )
     }
@@ -1029,11 +1046,19 @@ final class CommunityService {
         )
     }
 
-    func addPostComment(_ communityID: UUID, postID: UUID, body: String) async throws -> CommunityPostCommentDTO {
+    func addPostComment(_ communityID: UUID, postID: UUID, body: String, parentID: UUID? = nil) async throws -> CommunityPostCommentDTO {
         try await client.request(
             path: "/communities/\(communityID.uuidString)/posts/\(postID.uuidString)/comments",
             method: "POST",
-            body: CreateCommunityPostCommentRequest(body: body),
+            body: CreateCommunityPostCommentRequest(body: body, parentID: parentID),
+            authorized: true
+        )
+    }
+
+    func toggleCommentLike(_ communityID: UUID, postID: UUID, commentID: UUID) async throws -> CommunityPostCommentDTO {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/posts/\(postID.uuidString)/comments/\(commentID.uuidString)/like",
+            method: "POST",
             authorized: true
         )
     }
