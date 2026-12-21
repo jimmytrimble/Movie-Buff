@@ -38,6 +38,8 @@ struct UserDTO: Content {
     let subscriptionProvider: String?
     let bio: String?
     let isPublic: Bool
+    /// Opt-in: avatar may appear on friends' Browse feeds next to activity counts.
+    let showActivityFaces: Bool
     /// Avatar as a base64 JPEG (small, client-downscaled). Delivered inline to
     /// avoid authenticated-image-URL handling on the client.
     let avatarBase64: String?
@@ -59,6 +61,7 @@ struct UserDTO: Content {
         self.subscriptionProvider = user.subscriptionProvider
         self.bio = user.bio
         self.isPublic = user.isPublic
+        self.showActivityFaces = user.showActivityFaces == true
         self.avatarBase64 = user.avatarData?.base64EncodedString()
         self.savedVisibility = user.savedVisibility
         self.commentsVisibility = user.commentsVisibility

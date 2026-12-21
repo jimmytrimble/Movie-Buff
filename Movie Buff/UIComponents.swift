@@ -243,6 +243,65 @@ struct InitialAvatar: View {
     }
 }
 
+// MARK: - Poster placeholder
+
+/// Branded stand-in for poster art that's missing or failed to load: a quiet
+/// duotone wash (stable per title), a hairline frame, a film glyph, and the
+/// title set like minimalist key art — so the cell looks designed, not broken.
+/// Ratio-agnostic; callers apply their own aspect ratio and clip shape.
+struct PosterPlaceholder: View {
+    let title: String
+
+    /// Deep washes that sit naturally among real posters (which are dark
+    /// artwork regardless of the app theme). Picked deterministically from the
+    /// title so a given movie always renders the same "poster".
+    private static let washes: [(top: Color, bottom: Color)] = [
+        (Color(red: 0.17, green: 0.13, blue: 0.05), Color(red: 0.07, green: 0.06, blue: 0.03)),  // gold dusk
+        (Color(red: 0.10, green: 0.12, blue: 0.18), Color(red: 0.04, green: 0.05, blue: 0.08)),  // midnight
+        (Color(red: 0.15, green: 0.09, blue: 0.13), Color(red: 0.06, green: 0.04, blue: 0.06)),  // plum
+        (Color(red: 0.07, green: 0.13, blue: 0.11), Color(red: 0.03, green: 0.06, blue: 0.05)),  // deep teal
+    ]
+
+    private var wash: (top: Color, bottom: Color) {
+        // djb2 over UTF-8 — stable across launches (unlike `hashValue`).
+        var hash = 5381
+        for byte in title.utf8 { hash = ((hash << 5) &+ hash) &+ Int(byte) }
+        return Self.washes[abs(hash) % Self.washes.count]
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            ZStack {
+                LinearGradient(colors: [wash.top, wash.bottom],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+
+                VStack(spacing: width * 0.08) {
+                    Image(systemName: "film")
+                        .font(.system(size: max(13, width * 0.2), weight: .light))
+                        .foregroundStyle(Theme.gold.opacity(0.6))
+                    // Tiny thumbnails only get the glyph — a title wouldn't fit.
+                    if width >= 70 {
+                        Text(title)
+                            .font(.system(size: max(11, width * 0.095), weight: .bold, design: .serif))
+                            .foregroundStyle(.white.opacity(0.88))
+                            .multilineTextAlignment(.center)
+                            .lineLimit(4)
+                            .minimumScaleFactor(0.7)
+                            .padding(.horizontal, width * 0.1)
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+
+                // Hairline inner frame, like printed key art.
+                RoundedRectangle(cornerRadius: max(4, width * 0.04), style: .continuous)
+                    .strokeBorder(Theme.gold.opacity(0.25), lineWidth: 1)
+                    .padding(max(4, width * 0.035))
+            }
+        }
+    }
+}
+
 // MARK: - Haptics
 
 /// Thin wrapper so feedback is one call site and compiles cleanly on non-iOS.
@@ -616,5 +675,34 @@ struct EmptyStateView: View {
                 withAnimation(.spring(response: 0.55, dampingFraction: 0.75)) { shown = true }
             }
         }
+    }
+}
+
+#Preview("Poster placeholder") {
+    ZStack {
+        Theme.backgroundGradient.ignoresSafeArea()
+        VStack(spacing: 24) {
+            HStack(alignment: .top, spacing: 16) {
+                // Grid-card size, like the Browse rails.
+                PosterPlaceholder(title: "En nombre de otro")
+                    .aspectRatio(2/3, contentMode: .fit)
+                    .frame(width: 160)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                PosterPlaceholder(title: "The Long Goodbye of a Very Small Film Festival")
+                    .aspectRatio(2/3, contentMode: .fit)
+                    .frame(width: 160)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            HStack(spacing: 16) {
+                // Thumbnail sizes — glyph only.
+                PosterPlaceholder(title: "En nombre de otro")
+                    .frame(width: 44, height: 66)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                PosterPlaceholder(title: "Dune")
+                    .frame(width: 92, height: 138)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+        .padding()
     }
 }

@@ -263,6 +263,7 @@ struct ProfileView: View {
     @State private var nameDraft = ""
     @State private var isEditing = false
     @State private var isPublic = false
+    @State private var showFaces = false
     @State private var savedVis: ProfileVisibility = .friends
     @State private var commentsVis: ProfileVisibility = .friends
     @State private var ratingsVis: ProfileVisibility = .friends
@@ -596,6 +597,7 @@ struct ProfileView: View {
 
             editCard("Privacy", icon: "lock.fill") {
                 visibilitySection
+                activityFacesSection
                 sectionPrivacySection
             }
         }
@@ -661,6 +663,30 @@ struct ProfileView: View {
                 Text("Public profile").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
                 Text(isPublic ? "Anyone can find and view your profile."
                               : "Only you and your friends can view your profile.")
+                    .font(.caption).foregroundStyle(Theme.textSecondary)
+            }
+        }
+        .tint(Theme.accent)
+        .padding(12)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// Opt-in: show the user's avatar beside friend-activity counts on friends' Browse feeds.
+    private var activityFacesSection: some View {
+        let binding = Binding(
+            get: { showFaces },
+            set: { newValue in
+                showFaces = newValue
+                Task { await saveInfo(showActivityFaces: newValue) }
+            }
+        )
+        return Toggle(isOn: binding) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Show my face on friend activity")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                Text(showFaces ? "Friends may see your photo next to \"saved by friends\" on their Browse feed."
+                               : "You'll be counted anonymously in friends' activity.")
                     .font(.caption).foregroundStyle(Theme.textSecondary)
             }
         }
@@ -759,6 +785,7 @@ struct ProfileView: View {
             let loaded = try await service.me()
             profile = loaded
             isPublic = loaded.user.isPublic ?? false
+            showFaces = loaded.user.showActivityFaces ?? false
             bioDraft = loaded.user.bio ?? ""
             nameDraft = loaded.user.name ?? ""
             savedVis = loaded.user.savedVisibility.flatMap(ProfileVisibility.init) ?? .friends
@@ -779,6 +806,7 @@ struct ProfileView: View {
         interests: [String]? = nil,
         services: [String]? = nil,
         isPublic newPublic: Bool? = nil,
+        showActivityFaces: Bool? = nil,
         savedVisibility: ProfileVisibility? = nil,
         commentsVisibility: ProfileVisibility? = nil,
         ratingsVisibility: ProfileVisibility? = nil
@@ -792,12 +820,14 @@ struct ProfileView: View {
                 interests: interests,
                 services: services,
                 isPublic: newPublic,
+                showActivityFaces: showActivityFaces,
                 savedVisibility: savedVisibility?.rawValue,
                 commentsVisibility: commentsVisibility?.rawValue,
                 ratingsVisibility: ratingsVisibility?.rawValue
             )
             profile = updated
             self.isPublic = updated.user.isPublic ?? false
+            self.showFaces = updated.user.showActivityFaces ?? false
             await auth.refreshUser()
         } catch {
             errorMessage = error.localizedDescription
@@ -1010,11 +1040,13 @@ struct ProfilePoster: View {
             switch phase {
             case .success(let image):
                 image.resizable().aspectRatio(2/3, contentMode: .fill)
-            default:
+            case .empty:
                 ZStack {
                     Theme.surface
                     Image(systemName: "film").foregroundStyle(Theme.textTertiary)
                 }
+            default:
+                PosterPlaceholder(title: title)
             }
         }
         .aspectRatio(2/3, contentMode: .fit)

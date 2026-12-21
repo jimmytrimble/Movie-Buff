@@ -13,6 +13,8 @@ struct ReelsView: View {
     @State private var errorMessage: String?
     @State private var activeID: String?
     @State private var isMuted: Bool = true
+    /// Feed-level saved/watched/rating state, fetched once and shared by every card.
+    @State private var engagement = ReelEngagementStore()
 
     private let service = ReelsService()
 
@@ -50,9 +52,16 @@ struct ReelsView: View {
                         reel: reel,
                         isActive: activeID == reel.imdbID,
                         isMuted: isMuted,
+                        engagement: engagement,
                         onToggleMute: { isMuted.toggle() }
                     )
                     .containerRelativeFrame(.vertical)
+                    // Subtle settle-in as each card pages into place.
+                    .scrollTransition(axis: .vertical) { content, phase in
+                        content
+                            .opacity(phase.isIdentity ? 1 : 0.65)
+                            .scaleEffect(phase.isIdentity ? 1 : 0.94)
+                    }
                     .id(reel.imdbID)
                     .task {
                         if reel.imdbID == reels.last?.imdbID, hasMore, !isLoadingMore {
@@ -69,6 +78,9 @@ struct ReelsView: View {
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $activeID)
         .background(Color.black)
+        .onChange(of: activeID) { old, new in
+            if old != nil, new != nil, old != new { Haptics.light() }
+        }
         .onAppear {
             if activeID == nil { activeID = reels.first?.imdbID }
         }
@@ -125,12 +137,83 @@ struct ReelsView: View {
     }
 }
 
+// MARK: - Feed-level engagement state
+
+/// One-shot fetch of the user's saved/watched/rating lists, shared by every
+/// trailer card. Replaces the old per-card refetch of all three full lists.
+@Observable
+@MainActor
+final class ReelEngagementStore {
+    var savedIDs: Set<String> = []
+    var watchedIDs: Set<String> = []
+    var ratings: [String: ReelRatingValue] = [:]
+
+    private var loadTask: Task<Void, Never>?
+    private let movieService = MovieService()
+    private let reelsService = ReelsService()
+
+    /// Safe to await from every card — the network work runs once.
+    func loadIfNeeded() async {
+        if let loadTask {
+            await loadTask.value
+            return
+        }
+        let task = Task { await load() }
+        loadTask = task
+        await task.value
+    }
+
+    private func load() async {
+        // Each fetch fails silently; guests/free users just get empty state,
+        // matching the old per-card behavior.
+        async let savedResult: [SavedMovie]? = try? movieService.savedMovies()
+        async let watchedResult: [SavedMovie]? = try? movieService.watchedMovies()
+        async let ratedResult: [ReelRatingEntry]? = try? reelsService.ratings()
+        savedIDs = Set((await savedResult ?? []).map(\.imdbID))
+        watchedIDs = Set((await watchedResult ?? []).map(\.imdbID))
+        ratings = (await ratedResult ?? []).reduce(into: [:]) { out, entry in
+            if let value = entry.value { out[entry.imdbID] = value }
+        }
+    }
+}
+
+/// Local memory of genres the user has thumbs-upped, powering the
+/// "Because you liked X" chip (the server uses the same signal for the feed).
+nonisolated enum LikedGenres {
+    static let defaultsKey = "likedReelGenres"
+
+    static func record(_ genres: [String]) {
+        var counts = all()
+        for genre in genres where !genre.isEmpty { counts[genre, default: 0] += 1 }
+        if let data = try? JSONEncoder().encode(counts) {
+            UserDefaults.standard.set(data, forKey: defaultsKey)
+        }
+    }
+
+    static func all() -> [String: Int] {
+        guard let data = UserDefaults.standard.data(forKey: defaultsKey),
+              let counts = try? JSONDecoder().decode([String: Int].self, from: data) else {
+            return [:]
+        }
+        return counts
+    }
+
+    /// Of the given genres, the one the user has liked most — nil if none.
+    static func match(_ genres: [String]) -> String? {
+        let counts = all()
+        return genres
+            .filter { counts[$0, default: 0] > 0 }
+            .max { counts[$0, default: 0] < counts[$1, default: 0] }
+    }
+}
+
 // MARK: - Trailer card
 
 private struct TrailerCard: View {
     let reel: ReelEntry
     let isActive: Bool
     let isMuted: Bool
+    let engagement: ReelEngagementStore
     let onToggleMute: () -> Void
 
     @Environment(AuthStore.self) private var auth
@@ -146,6 +229,15 @@ private struct TrailerCard: View {
     @State private var isMarkingWatched = false
     @State private var isPaused = false
     @State private var showHeartBurst = false
+    /// True once the embedded player reports it's actually rendering frames —
+    /// until then the thumbnail stays up so there's never a black gap.
+    @State private var hasStartedPlaying = false
+    /// 0…1 playback progress from the player's time polling.
+    @State private var progress: Double = 0
+    /// Drives the slow Ken Burns drift on the warm-up thumbnail.
+    @State private var thumbDrift = false
+    @State private var showingShare = false
+    @State private var likedGenre: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let movieService = MovieService()
@@ -163,9 +255,33 @@ private struct TrailerCard: View {
                     videoID: id,
                     isActive: isPlaying,
                     isMuted: isMuted,
-                    onError: { playbackFailed = true }
+                    onError: { playbackFailed = true },
+                    onStateChange: { state in
+                        // 1 == playing: frames are on screen, fade the warm-up out.
+                        if state == 1, !hasStartedPlaying {
+                            withAnimation(.easeOut(duration: 0.4)) { hasStartedPlaying = true }
+                        }
+                    },
+                    onProgress: { current, duration in
+                        progress = duration > 0 ? min(max(current / duration, 0), 1) : 0
+                    }
                 )
                 .allowsHitTesting(false)
+
+                // Warm-up: the thumbnail (with a slow drift) covers the player
+                // until it actually starts, so paging never shows a black void.
+                if !hasStartedPlaying {
+                    thumbnailFallback
+                        .scaleEffect(thumbDrift ? 1.08 : 1.0)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                        .onAppear {
+                            guard !reduceMotion else { return }
+                            withAnimation(.easeInOut(duration: 7).repeatForever(autoreverses: true)) {
+                                thumbDrift = true
+                            }
+                        }
+                }
             } else {
                 thumbnailFallback
                 if playbackFailed {
@@ -175,6 +291,26 @@ private struct TrailerCard: View {
             #else
             thumbnailFallback
             #endif
+
+            // Thin gold playback progress line, just above the overlay's bottom content.
+            if hasStartedPlaying, !playbackFailed {
+                VStack {
+                    Spacer()
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Theme.fill)
+                            Capsule()
+                                .fill(Theme.accentGradient)
+                                .frame(width: max(0, geo.size.width * progress))
+                        }
+                    }
+                    .frame(height: 3)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 76)
+                }
+                .allowsHitTesting(false)
+                .animation(.linear(duration: 0.25), value: progress)
+            }
 
             // Center play indicator, shown while paused (tap anywhere to resume).
             if isPaused, reel.youtubeID != nil, !playbackFailed {
@@ -221,9 +357,12 @@ private struct TrailerCard: View {
             if !active { isPaused = false }
         }
         .task {
-            await checkSaved()
-            await checkWatched()
-            await checkRating()
+            likedGenre = LikedGenres.match(reel.genres)
+            // One shared fetch for the whole feed; cards just read their slice.
+            await engagement.loadIfNeeded()
+            isSaved = engagement.savedIDs.contains(reel.imdbID)
+            isWatched = engagement.watchedIDs.contains(reel.imdbID)
+            rating = engagement.ratings[reel.imdbID]
         }
         .navigationDestination(isPresented: $navToDetail) {
             MovieDetailView(imdbID: reel.imdbID)
@@ -234,6 +373,14 @@ private struct TrailerCard: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 #endif
+        }
+        .sheet(isPresented: $showingShare) {
+            ShareMovieSheet(
+                movieID: reel.imdbID,
+                title: reel.title,
+                year: reel.year,
+                posterURL: (reel.poster == "N/A" || reel.poster == nil) ? nil : reel.poster
+            )
         }
     }
 
@@ -286,6 +433,15 @@ private struct TrailerCard: View {
             Spacer()
             HStack(alignment: .bottom, spacing: 16) {
                 VStack(alignment: .leading, spacing: 8) {
+                    if let likedGenre {
+                        Text("Because you liked \(likedGenre)")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(Theme.gold)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .overlay(Capsule().stroke(Theme.gold.opacity(0.45), lineWidth: 1))
+                    }
                     Text(reel.title)
                         .font(.title2.bold())
                         .foregroundStyle(Theme.textPrimary)
@@ -315,7 +471,7 @@ private struct TrailerCard: View {
                         .font(.footnote.weight(.semibold))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
-                        .background(Theme.accent, in: Capsule())
+                        .background(Theme.accentGradient, in: Capsule())
                         .foregroundStyle(Theme.onAccent)
                     }
                     .buttonStyle(.plain)
@@ -367,6 +523,13 @@ private struct TrailerCard: View {
                     ) {
                         Task { await toggleSave() }
                     }
+                    actionButton(
+                        icon: "paperplane",
+                        tint: .white,
+                        loading: false
+                    ) {
+                        showingShare = true
+                    }
                 }
             }
             .padding(.horizontal, 20)
@@ -386,8 +549,9 @@ private struct TrailerCard: View {
         Button(action: action) {
             ZStack {
                 Circle()
-                    .fill(.black.opacity(0.35))
+                    .fill(.ultraThinMaterial)
                     .frame(width: 48, height: 48)
+                    .overlay(Circle().stroke(Theme.divider, lineWidth: 1))
                 if loading {
                     ProgressView().tint(tint)
                 } else {
@@ -401,15 +565,6 @@ private struct TrailerCard: View {
         .disabled(loading)
     }
 
-    private func checkSaved() async {
-        do {
-            let saved = try await movieService.savedMovies()
-            isSaved = saved.contains { $0.imdbID == reel.imdbID }
-        } catch {
-            // silent
-        }
-    }
-
     private func toggleSave() async {
         isSaving = true
         defer { isSaving = false }
@@ -417,6 +572,7 @@ private struct TrailerCard: View {
             if isSaved {
                 try await movieService.unsave(imdbID: reel.imdbID)
                 isSaved = false
+                engagement.savedIDs.remove(reel.imdbID)
             } else {
                 let request = SaveMovieRequest(
                     imdbID: reel.imdbID,
@@ -426,6 +582,7 @@ private struct TrailerCard: View {
                 )
                 try await movieService.save(request)
                 isSaved = true
+                engagement.savedIDs.insert(reel.imdbID)
             }
         } catch {
             // silent — the button will just stay in its previous state
@@ -470,35 +627,16 @@ private struct TrailerCard: View {
         do {
             if newValue == nil {
                 try await reelsService.clearRating(imdbID: reel.imdbID)
+                engagement.ratings.removeValue(forKey: reel.imdbID)
             } else {
                 try await reelsService.rate(imdbID: reel.imdbID, rating: value, genres: reel.genres)
+                engagement.ratings[reel.imdbID] = value
+                if value == .up { LikedGenres.record(reel.genres) }
             }
         } catch {
             withAnimation(.easeInOut(duration: 0.2)) {
                 rating = previous
             }
-        }
-    }
-
-    private func checkWatched() async {
-        do {
-            let watched = try await movieService.watchedMovies()
-            isWatched = watched.contains { $0.imdbID == reel.imdbID }
-        } catch {
-            // silent
-        }
-    }
-
-    /// Restore the previously chosen thumbs-up/down so the green/red persists
-    /// across scrolls and sessions.
-    private func checkRating() async {
-        do {
-            let all = try await reelsService.ratings()
-            if let mine = all.first(where: { $0.imdbID == reel.imdbID }) {
-                rating = mine.value
-            }
-        } catch {
-            // silent
         }
     }
 
@@ -509,6 +647,7 @@ private struct TrailerCard: View {
             if isWatched {
                 try await movieService.unmarkWatched(imdbID: reel.imdbID)
                 isWatched = false
+                engagement.watchedIDs.remove(reel.imdbID)
             } else {
                 let request = SaveMovieRequest(
                     imdbID: reel.imdbID,
@@ -518,6 +657,7 @@ private struct TrailerCard: View {
                 )
                 try await movieService.markWatched(request)
                 isWatched = true
+                engagement.watchedIDs.insert(reel.imdbID)
             }
         } catch {
             // silent — the button will just stay in its previous state
@@ -533,8 +673,14 @@ private struct YouTubePlayerView: UIViewRepresentable {
     let isActive: Bool
     let isMuted: Bool
     let onError: () -> Void
+    /// YouTube player state codes (1 == playing).
+    let onStateChange: (Int) -> Void
+    /// (currentTime, duration) in seconds, ~4×/second while playing.
+    let onProgress: (Double, Double) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(onError: onError) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onError: onError, onStateChange: onStateChange, onProgress: onProgress)
+    }
 
     func makeUIView(context: Context) -> WKWebView {
         let controller = WKUserContentController()
@@ -574,17 +720,38 @@ private struct YouTubePlayerView: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKScriptMessageHandler {
         let onError: () -> Void
+        let onStateChange: (Int) -> Void
+        let onProgress: (Double, Double) -> Void
         private var hasReportedError = false
-        init(onError: @escaping () -> Void) { self.onError = onError }
+
+        init(onError: @escaping () -> Void,
+             onStateChange: @escaping (Int) -> Void,
+             onProgress: @escaping (Double, Double) -> Void) {
+            self.onError = onError
+            self.onStateChange = onStateChange
+            self.onProgress = onProgress
+        }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.name == "playerEvent" else { return }
-            // Body is a dict from JS. Any "error" key means the player failed.
-            if let dict = message.body as? [String: Any], dict["event"] as? String == "onError" {
+            guard message.name == "playerEvent",
+                  let dict = message.body as? [String: Any] else { return }
+            switch dict["event"] as? String {
+            case "onError":
                 if !hasReportedError {
                     hasReportedError = true
                     Task { @MainActor in self.onError() }
                 }
+            case "state":
+                if let state = (dict["data"] as? NSNumber)?.intValue {
+                    Task { @MainActor in self.onStateChange(state) }
+                }
+            case "time":
+                if let current = (dict["current"] as? NSNumber)?.doubleValue,
+                   let duration = (dict["duration"] as? NSNumber)?.doubleValue {
+                    Task { @MainActor in self.onProgress(current, duration) }
+                }
+            default:
+                break
             }
         }
     }
@@ -626,9 +793,27 @@ private struct YouTubePlayerView: UIViewRepresentable {
                       try {
                         window.webkit.messageHandlers.playerEvent.postMessage({event: 'onError', code: e.data});
                       } catch (err) {}
+                    },
+                    onStateChange: function(e) {
+                      try {
+                        window.webkit.messageHandlers.playerEvent.postMessage({event: 'state', data: e.data});
+                      } catch (err) {}
                     }
                   }
                 });
+                // Poll playback time while playing so the app can draw a progress line.
+                setInterval(function() {
+                  try {
+                    var p = window.mbPlayer;
+                    if (p && p.getPlayerState && p.getPlayerState() === 1) {
+                      window.webkit.messageHandlers.playerEvent.postMessage({
+                        event: 'time',
+                        current: p.getCurrentTime(),
+                        duration: p.getDuration()
+                      });
+                    }
+                  } catch (err) {}
+                }, 250);
               }
             </script>
           </body>

@@ -56,6 +56,9 @@ struct ProfileController: RouteCollection {
         if let isPublic = body.isPublic {
             user.isPublic = isPublic
         }
+        if let showFaces = body.showActivityFaces {
+            user.showActivityFaces = showFaces
+        }
         if let raw = body.savedVisibility {
             user.savedVisibility = try validatedVisibility(raw)
         }

@@ -99,10 +99,16 @@ struct CachedAsyncImage<Content: View>: View {
         self.content = content
         // Synchronous fast path: already-decoded images render on first layout,
         // so cached grids never flash their placeholders.
-        if let url, let hit = ImageCache.decoded.object(forKey: url as NSURL) {
-            _phase = State(initialValue: .success(makeImage(hit)))
+        if let url {
+            if let hit = ImageCache.decoded.object(forKey: url as NSURL) {
+                _phase = State(initialValue: .success(makeImage(hit)))
+            } else {
+                _phase = State(initialValue: .empty)
+            }
         } else {
-            _phase = State(initialValue: .empty)
+            // No URL will ever load — report failure immediately so call sites
+            // show their fallback instead of a spinner that never resolves.
+            _phase = State(initialValue: .failure(URLError(.badURL)))
         }
     }
 
@@ -112,7 +118,10 @@ struct CachedAsyncImage<Content: View>: View {
     }
 
     private func load() async {
-        guard let url else { return }
+        guard let url else {
+            if case .failure = phase {} else { phase = .failure(URLError(.badURL)) }
+            return
+        }
         if let hit = ImageCache.decoded.object(forKey: url as NSURL) {
             phase = .success(makeImage(hit))
             return

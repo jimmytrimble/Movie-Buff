@@ -40,6 +40,9 @@ final class User: Model, @unchecked Sendable {
     /// When true, the user can be found in profile search and their profile is
     /// viewable by anyone. When false, only the user and accepted friends can view it.
     @Field(key: "is_public") var isPublic: Bool
+    /// Opt-in: show this user's avatar on friends' Browse feeds next to
+    /// "N friends saved this". Nil/false = anonymous counts only.
+    @OptionalField(key: "show_activity_faces") var showActivityFaces: Bool?
     /// Per-section visibility: "private" (only me), "friends", or "public".
     @Field(key: "saved_visibility") var savedVisibility: String
     @Field(key: "comments_visibility") var commentsVisibility: String

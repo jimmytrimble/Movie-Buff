@@ -16,6 +16,8 @@ nonisolated struct User: Codable, Identifiable, Hashable {
     let subscriptionProvider: String?
     var bio: String?
     var isPublic: Bool?
+    /// Opt-in: avatar may appear on friends' Browse feeds beside activity counts.
+    var showActivityFaces: Bool?
     var avatarBase64: String?
     var savedVisibility: String?
     var commentsVisibility: String?
@@ -200,6 +202,8 @@ nonisolated struct UserDTO: Codable, Identifiable, Hashable {
     var services: [String]?
     var bio: String?
     var isPublic: Bool?
+    /// Opt-in: avatar may appear on friends' Browse feeds beside activity counts.
+    var showActivityFaces: Bool?
     var avatarBase64: String?
     var savedVisibility: String?
     var commentsVisibility: String?
@@ -874,6 +878,8 @@ nonisolated struct UpdateProfileInfoRequest: Codable {
     let interests: [String]?
     let services: [String]?
     let isPublic: Bool?
+    /// Opt-in to showing the avatar on friends' feeds beside activity counts.
+    let showActivityFaces: Bool?
     let savedVisibility: String?
     let commentsVisibility: String?
     let ratingsVisibility: String?
@@ -1021,6 +1027,8 @@ nonisolated struct FeedItem: Codable, Identifiable, Hashable {
     let poster: String?
     let friendsSaved: Int?
     let friendsWatched: Int?
+    /// Up to two base64 avatars of friends who opted in to activity faces.
+    let friendFaces: [String]?
 
     var id: String { imdbID }
 
@@ -1031,10 +1039,15 @@ nonisolated struct FeedItem: Codable, Identifiable, Hashable {
         case poster = "Poster"
         case friendsSaved
         case friendsWatched
+        case friendFaces
     }
 
     var summary: MovieSummary {
         MovieSummary(title: title, year: year, imdbID: imdbID, type: nil, poster: poster)
+    }
+
+    var friendFaceData: [Data] {
+        (friendFaces ?? []).compactMap { Data(base64Encoded: $0) }
     }
 }
 

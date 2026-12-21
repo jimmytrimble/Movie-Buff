@@ -317,6 +317,8 @@ struct BrowseView: View {
     @State private var searchError: String?
     /// Recent search terms, newest first, persisted across launches (newline-separated).
     @AppStorage("recentMovieSearches") private var recentSearchesRaw = ""
+    /// Recently opened titles (JSON), kept in sync by `RecentlyViewed.record`.
+    @AppStorage(RecentlyViewed.defaultsKey) private var recentlyViewedRaw = ""
 
     private let service = MovieService()
     private let peopleService = PeopleService()
@@ -552,18 +554,40 @@ struct BrowseView: View {
             }
         } else {
             LazyVStack(alignment: .leading, spacing: 24) {
-                if let featured = browseFeed.sections.first?.items.first {
-                    NavigationLink(value: featured.summary) {
-                        FeaturedSpotlight(item: featured)
-                    }
-                    .buttonStyle(.plain)
-                    .posterAppear()
+                let heroItems = Array(browseFeed.sections.first?.items.prefix(5) ?? [])
+                if !heroItems.isEmpty {
+                    FeaturedHeroCarousel(items: heroItems)
+                        .posterAppear()
                 }
                 ForEach(browseFeed.sections) { section in
-                    FeedCarousel(section: section)
+                    FeedCarousel(section: section, onSeeAll: seeAllAction(for: section))
+                }
+                if let recents = recentlyViewedSection {
+                    FeedCarousel(section: recents)
                 }
             }
         }
+    }
+
+    /// "See all" only appears when a section maps cleanly onto a category grid.
+    private func seeAllAction(for section: FeedSection) -> (() -> Void)? {
+        let prefix = "Because you like "
+        guard section.title.hasPrefix(prefix) else { return nil }
+        let genre = String(section.title.dropFirst(prefix.count))
+        guard let match = categories.first(where: { $0.caseInsensitiveCompare(genre) == .orderedSame }) else {
+            return nil
+        }
+        return { selectedCategory = match }
+    }
+
+    /// Titles the user opened recently, rendered as one more feed rail.
+    private var recentlyViewedSection: FeedSection? {
+        let items = RecentlyViewed.decode(recentlyViewedRaw).map {
+            FeedItem(imdbID: $0.imdbID, title: $0.title, year: $0.year, poster: $0.poster,
+                     friendsSaved: nil, friendsWatched: nil, friendFaces: nil)
+        }
+        guard !items.isEmpty else { return nil }
+        return FeedSection(id: "recently-viewed", title: "Recently viewed", kind: "carousel", items: items)
     }
 
     @ViewBuilder
@@ -591,6 +615,7 @@ struct BrowseView: View {
                     }
                     .buttonStyle(.plain)
                     .posterZoomSource(id: movie.imdbID)
+                    .movieQuickActions(movie)
                     .posterAppear()
                     .task {
                         if !isSearchingMode,
@@ -714,7 +739,8 @@ private struct CategoryChip: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .background(
-                    Capsule().fill(isSelected ? Theme.accent : Theme.fill)
+                    Capsule().fill(isSelected ? AnyShapeStyle(Theme.accentGradient)
+                                              : AnyShapeStyle(Theme.fill))
                 )
                 .foregroundStyle(isSelected ? Theme.onAccent : Theme.textPrimary)
                 .overlay(
@@ -731,22 +757,42 @@ private struct CategoryChip: View {
 /// One horizontal row in the Browse feed: a section title + a scroll of poster cards.
 private struct FeedCarousel: View {
     let section: FeedSection
+    var onSeeAll: (() -> Void)? = nil
+
+    /// "Popular now" gets chart-style rank numerals on its posters.
+    private var isRanked: Bool { section.id == "popular" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(section.title)
-                .font(.sectionTitle)
-                .foregroundStyle(Theme.textPrimary)
-                .padding(.horizontal)
+            HStack(alignment: .firstTextBaseline) {
+                Text(section.title)
+                    .font(.sectionTitle)
+                    .foregroundStyle(Theme.textPrimary)
+                Spacer()
+                if let onSeeAll {
+                    Button(action: onSeeAll) {
+                        HStack(spacing: 3) {
+                            Text("See all")
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.bold))
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.gold)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 14) {
-                    ForEach(section.items) { item in
+                    ForEach(Array(section.items.enumerated()), id: \.element.id) { index, item in
                         NavigationLink(value: item.summary) {
-                            FeedCard(item: item)
+                            FeedCard(item: item, rank: isRanked ? index + 1 : nil)
                         }
                         .posterZoomSource(id: item.summary.imdbID)
                         .buttonStyle(.plain)
+                        .movieQuickActions(item.summary)
                         .posterAppear()
                     }
                 }
@@ -759,12 +805,25 @@ private struct FeedCarousel: View {
 /// A single poster in a feed carousel, with social friend-activity attribution.
 private struct FeedCard: View {
     let item: FeedItem
+    var rank: Int? = nil
     private let width: CGFloat = 128
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             MoviePosterCard(movie: item.summary)
-            FriendActivityBadge(saved: item.friendsSaved ?? 0, watched: item.friendsWatched ?? 0)
+                .overlay(alignment: .topLeading) {
+                    if let rank {
+                        Text("\(rank)")
+                            .font(.system(size: 44, weight: .black, design: .serif))
+                            .foregroundStyle(Theme.accentGradient)
+                            .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
+                            .padding(.leading, 6)
+                            .allowsHitTesting(false)
+                    }
+                }
+            FriendActivityBadge(saved: item.friendsSaved ?? 0,
+                                watched: item.friendsWatched ?? 0,
+                                faces: item.friendFaceData)
         }
         .frame(width: width)
     }
@@ -775,6 +834,8 @@ private struct FeedCard: View {
 private struct FriendActivityBadge: View {
     let saved: Int
     let watched: Int
+    /// Avatars of friends who opted in to appearing here (max 2). Empty → generic dots.
+    var faces: [Data] = []
 
     private var text: String? {
         var parts: [String] = []
@@ -787,17 +848,21 @@ private struct FriendActivityBadge: View {
     var body: some View {
         if let text {
             HStack(spacing: 6) {
-                HStack(spacing: -5) {
-                    ForEach(0..<dots, id: \.self) { _ in
-                        Circle()
-                            .fill(Theme.accentGradient)
-                            .frame(width: 15, height: 15)
-                            .overlay(
-                                Image(systemName: "person.fill")
-                                    .font(.system(size: 7, weight: .bold))
-                                    .foregroundStyle(Theme.onAccent)
-                            )
-                            .overlay(Circle().stroke(Theme.background, lineWidth: 1.5))
+                if faces.isEmpty {
+                    HStack(spacing: -5) {
+                        ForEach(0..<dots, id: \.self) { _ in
+                            genericDot
+                        }
+                    }
+                } else {
+                    HStack(spacing: -6) {
+                        ForEach(Array(faces.prefix(2).enumerated()), id: \.offset) { _, data in
+                            faceView(data)
+                                .frame(width: 18, height: 18)
+                                .clipShape(Circle())
+                                .overlay(Circle().stroke(Theme.gold, lineWidth: 1))
+                                .background(Circle().stroke(Theme.background, lineWidth: 3))
+                        }
                     }
                 }
                 Text(text)
@@ -806,6 +871,31 @@ private struct FriendActivityBadge: View {
                     .lineLimit(1)
             }
         }
+    }
+
+    private var genericDot: some View {
+        Circle()
+            .fill(Theme.accentGradient)
+            .frame(width: 15, height: 15)
+            .overlay(
+                Image(systemName: "person.fill")
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundStyle(Theme.onAccent)
+            )
+            .overlay(Circle().stroke(Theme.background, lineWidth: 1.5))
+    }
+
+    @ViewBuilder
+    private func faceView(_ data: Data) -> some View {
+        #if canImport(UIKit)
+        if let image = UIImage(data: data) {
+            Image(uiImage: image).resizable().scaledToFill()
+        } else {
+            genericDot
+        }
+        #else
+        genericDot
+        #endif
     }
 }
 
@@ -838,7 +928,7 @@ private struct FeaturedSpotlight: View {
                 CachedAsyncImage(url: item.summary.posterURL) { image in
                     image.resizable().aspectRatio(2/3, contentMode: .fill)
                 } placeholder: {
-                    ZStack { Theme.surface; Image(systemName: "film").foregroundStyle(.white.opacity(0.4)) }
+                    PosterPlaceholder(title: item.summary.title)
                 }
                 .frame(width: 92, height: 138)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -856,7 +946,9 @@ private struct FeaturedSpotlight: View {
                     if let year = item.summary.year, !year.isEmpty {
                         Text(year).font(.caption).foregroundStyle(.white.opacity(0.8))
                     }
-                    FriendActivityBadge(saved: item.friendsSaved ?? 0, watched: item.friendsWatched ?? 0)
+                    FriendActivityBadge(saved: item.friendsSaved ?? 0,
+                                        watched: item.friendsWatched ?? 0,
+                                        faces: item.friendFaceData)
                         .padding(.top, 2)
                 }
                 Spacer(minLength: 0)
@@ -869,6 +961,162 @@ private struct FeaturedSpotlight: View {
         // meant for the category chips above it.
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .padding(.horizontal)
+    }
+}
+
+/// Auto-advancing pager of featured titles at the top of the Browse feed.
+/// Pauses (never auto-advances) when Reduce Motion is on.
+private struct FeaturedHeroCarousel: View {
+    let items: [FeedItem]
+
+    @State private var page = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let height: CGFloat = 230
+
+    var body: some View {
+        VStack(spacing: 10) {
+            TabView(selection: $page) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    NavigationLink(value: item.summary) {
+                        FeaturedSpotlight(item: item)
+                    }
+                    .buttonStyle(.plain)
+                    .movieQuickActions(item.summary)
+                    .tag(index)
+                }
+            }
+            #if os(iOS)
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            #endif
+            .frame(height: height)
+
+            if items.count > 1 {
+                HStack(spacing: 6) {
+                    ForEach(items.indices, id: \.self) { index in
+                        Capsule()
+                            .fill(index == page ? Theme.gold : Theme.fill)
+                            .frame(width: index == page ? 18 : 6, height: 6)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .animation(.snappy(duration: 0.25), value: page)
+            }
+        }
+        .task(id: items.count) {
+            guard !reduceMotion, items.count > 1 else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeInOut(duration: 0.45)) {
+                    page = (page + 1) % items.count
+                }
+            }
+        }
+    }
+}
+
+/// Long-press quick actions for any poster: save, mark watched, share with a friend.
+/// Premium-only — free/guest users just get the plain poster.
+private struct MovieQuickActions: ViewModifier {
+    let movie: MovieSummary
+
+    @Environment(AuthStore.self) private var auth
+    @State private var showingShare = false
+    private let service = MovieService()
+
+    func body(content: Content) -> some View {
+        if auth.isPremium {
+            content
+                .contextMenu {
+                    Button {
+                        Task { await save() }
+                    } label: {
+                        Label("Save to Watchlist", systemImage: "bookmark")
+                    }
+                    Button {
+                        Task { await markWatched() }
+                    } label: {
+                        Label("Mark as Watched", systemImage: "eye")
+                    }
+                    Button {
+                        showingShare = true
+                    } label: {
+                        Label("Share with a Friend", systemImage: "paperplane")
+                    }
+                }
+                .sheet(isPresented: $showingShare) {
+                    ShareMovieSheet(
+                        movieID: movie.imdbID,
+                        title: movie.title,
+                        year: movie.year,
+                        posterURL: movie.poster.flatMap { $0 == "N/A" ? nil : $0 }
+                    )
+                }
+        } else {
+            content
+        }
+    }
+
+    private var request: SaveMovieRequest {
+        SaveMovieRequest(
+            imdbID: movie.imdbID,
+            title: movie.title,
+            year: movie.year,
+            posterURL: movie.poster.flatMap { $0 == "N/A" ? nil : $0 }
+        )
+    }
+
+    private func save() async {
+        do {
+            try await service.save(request)
+            Haptics.success()
+            Toasts.shared.show("Added to your watchlist", icon: "bookmark.fill")
+        } catch {
+            Toasts.shared.showError(error)
+        }
+    }
+
+    private func markWatched() async {
+        do {
+            try await service.markWatched(request)
+            Haptics.success()
+            Toasts.shared.show("Marked as watched", icon: "eye.fill")
+        } catch {
+            Toasts.shared.showError(error)
+        }
+    }
+}
+
+extension View {
+    /// Attach poster long-press quick actions (save / watched / share).
+    func movieQuickActions(_ movie: MovieSummary) -> some View {
+        modifier(MovieQuickActions(movie: movie))
+    }
+}
+
+/// Client-side "Recently viewed" titles, persisted in UserDefaults as a JSON array
+/// of `MovieSummary` (newest first). Mirrors the `recentMovieSearches` pattern.
+nonisolated enum RecentlyViewed {
+    static let defaultsKey = "recentlyViewedMovies"
+    static let limit = 10
+
+    static func decode(_ raw: String) -> [MovieSummary] {
+        guard let data = raw.data(using: .utf8),
+              let list = try? JSONDecoder().decode([MovieSummary].self, from: data) else {
+            return []
+        }
+        return list
+    }
+
+    static func record(_ movie: MovieSummary) {
+        var list = decode(UserDefaults.standard.string(forKey: defaultsKey) ?? "")
+        list.removeAll { $0.imdbID == movie.imdbID }
+        list.insert(movie, at: 0)
+        list = Array(list.prefix(limit))
+        if let data = try? JSONEncoder().encode(list),
+           let raw = String(data: data, encoding: .utf8) {
+            UserDefaults.standard.set(raw, forKey: defaultsKey)
+        }
     }
 }
 
@@ -1251,20 +1499,15 @@ struct MoviePosterCard: View {
                 switch phase {
                 case .success(let image):
                     image.resizable().aspectRatio(2/3, contentMode: .fill)
-                case .failure:
-                    ZStack {
-                        Theme.surface
-                        Image(systemName: "film")
-                            .font(.title)
-                            .foregroundStyle(Theme.textTertiary)
-                    }.aspectRatio(2/3, contentMode: .fill)
                 case .empty:
                     ZStack {
                         Theme.surface
                         ProgressView().tint(Theme.textSecondary)
                     }.aspectRatio(2/3, contentMode: .fill)
-                @unknown default:
-                    Theme.surface.aspectRatio(2/3, contentMode: .fill)
+                default:
+                    // Missing/broken poster → branded stand-in, not a gray hole.
+                    PosterPlaceholder(title: movie.title)
+                        .aspectRatio(2/3, contentMode: .fill)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))

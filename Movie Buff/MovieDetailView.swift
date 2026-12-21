@@ -190,9 +190,8 @@ struct MovieDetailView: View {
                 case .success(let image):
                     image.resizable().aspectRatio(2/3, contentMode: .fit)
                 default:
-                    Rectangle().fill(Theme.surface)
+                    PosterPlaceholder(title: detail.title)
                         .aspectRatio(2/3, contentMode: .fit)
-                        .overlay(Image(systemName: "film").foregroundStyle(Theme.textTertiary))
                 }
             }
             .frame(width: 150)
@@ -557,6 +556,10 @@ struct MovieDetailView: View {
             let loaded = try await service.detail(imdbID: imdbID)
             detail = loaded
             sourcesState = .loaded(loaded.streaming ?? [])
+            RecentlyViewed.record(MovieSummary(
+                title: loaded.title, year: loaded.year,
+                imdbID: loaded.imdbID, type: nil, poster: loaded.poster
+            ))
         } catch {
             errorMessage = error.localizedDescription
             sourcesState = .failed

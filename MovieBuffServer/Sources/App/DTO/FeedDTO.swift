@@ -9,6 +9,9 @@ struct FeedItemDTO: Content {
     let poster: String?
     let friendsSaved: Int?
     let friendsWatched: Int?
+    /// Up to two base64 JPEG avatars of friends who engaged with this title AND
+    /// opted in (`users.show_activity_faces`). Absent otherwise.
+    let friendFaces: [String]?
 
     enum CodingKeys: String, CodingKey {
         case imdbID
@@ -17,6 +20,7 @@ struct FeedItemDTO: Content {
         case poster = "Poster"
         case friendsSaved
         case friendsWatched
+        case friendFaces
     }
 
     init(
@@ -25,7 +29,8 @@ struct FeedItemDTO: Content {
         year: String?,
         poster: String?,
         friendsSaved: Int? = nil,
-        friendsWatched: Int? = nil
+        friendsWatched: Int? = nil,
+        friendFaces: [String]? = nil
     ) {
         self.imdbID = imdbID
         self.title = title
@@ -33,6 +38,7 @@ struct FeedItemDTO: Content {
         self.poster = poster
         self.friendsSaved = friendsSaved
         self.friendsWatched = friendsWatched
+        self.friendFaces = friendFaces
     }
 }
 

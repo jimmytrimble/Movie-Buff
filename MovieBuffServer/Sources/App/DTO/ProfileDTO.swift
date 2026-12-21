@@ -59,6 +59,8 @@ struct UpdateProfileInfoRequest: Content {
     let interests: [String]?
     let services: [String]?
     let isPublic: Bool?
+    /// Opt-in to showing the avatar on friends' feeds beside activity counts.
+    let showActivityFaces: Bool?
     let savedVisibility: String?
     let commentsVisibility: String?
     let ratingsVisibility: String?

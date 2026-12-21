@@ -359,6 +359,9 @@ enum DemoProfileSeeder {
             user.services = InterestTags.serialize(persona.services)
         }
         user.isPublic = true
+        // Demo users opt in to activity faces so the Browse feed demos the
+        // feature; a human's explicit choice (non-nil) is never overridden.
+        if user.showActivityFaces == nil { user.showActivityFaces = true }
         try await user.save(on: db)
         let userID = try user.requireID()
 
@@ -466,6 +469,7 @@ enum DemoProfileSeeder {
             user.services = InterestTags.serialize(filler.services)
         }
         user.isPublic = true
+        if user.showActivityFaces == nil { user.showActivityFaces = true }
         try await user.save(on: db)
         let userID = try user.requireID()
 

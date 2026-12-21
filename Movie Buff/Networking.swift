@@ -765,6 +765,7 @@ struct ProfileService {
         interests: [String]? = nil,
         services: [String]? = nil,
         isPublic: Bool? = nil,
+        showActivityFaces: Bool? = nil,
         savedVisibility: String? = nil,
         commentsVisibility: String? = nil,
         ratingsVisibility: String? = nil
@@ -778,6 +779,7 @@ struct ProfileService {
                 interests: interests,
                 services: services,
                 isPublic: isPublic,
+                showActivityFaces: showActivityFaces,
                 savedVisibility: savedVisibility,
                 commentsVisibility: commentsVisibility,
                 ratingsVisibility: ratingsVisibility

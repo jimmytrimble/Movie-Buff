@@ -170,16 +170,39 @@ struct MovieController: RouteCollection {
             .sorted { ($0.value.saved + $0.value.watched) > ($1.value.saved + $1.value.watched) }
             .prefix(15)
 
+        // Real faces are strictly opt-in (show_activity_faces) and capped at two
+        // per title; everyone else stays an anonymous count. Avatars over 300KB
+        // are skipped so a feed response can't balloon.
+        let optedInFaces: [UUID: String] = friends.reduce(into: [:]) { out, friend in
+            guard friend.showActivityFaces == true,
+                  let id = friend.id,
+                  let data = friend.avatarData, !data.isEmpty, data.count <= 300_000
+            else { return }
+            out[id] = data.base64EncodedString()
+        }
+
         var items: [FeedItemDTO] = []
         for (imdbID, counts) in ranked {
             guard let d = try? await OMDBDetailCache.shared.detail(for: imdbID, using: omdb) else { continue }
+            // Savers first (stronger signal), then watchers, deduped.
+            var faceIDs: [UUID] = []
+            for id in (savedByTitle[imdbID] ?? []).sorted(by: { $0.uuidString < $1.uuidString })
+            where optedInFaces[id] != nil {
+                faceIDs.append(id)
+            }
+            for id in (watchedByTitle[imdbID] ?? []).sorted(by: { $0.uuidString < $1.uuidString })
+            where optedInFaces[id] != nil && !faceIDs.contains(id) {
+                faceIDs.append(id)
+            }
+            let faces = faceIDs.prefix(2).compactMap { optedInFaces[$0] }
             items.append(FeedItemDTO(
                 imdbID: d.imdbID,
                 title: d.title,
                 year: d.year,
                 poster: d.poster,
                 friendsSaved: counts.saved > 0 ? counts.saved : nil,
-                friendsWatched: counts.watched > 0 ? counts.watched : nil
+                friendsWatched: counts.watched > 0 ? counts.watched : nil,
+                friendFaces: faces.isEmpty ? nil : Array(faces)
             ))
         }
         return FeedSectionDTO(id: "friends", title: "Among your friends", kind: "friends", items: items)
