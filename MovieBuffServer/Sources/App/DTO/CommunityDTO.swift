@@ -166,6 +166,60 @@ struct CreateCommunityEventRequest: Content {
     let startsAt: Date
 }
 
+// MARK: - Community board (forum)
+
+/// A board post with its social counts, shaped for the caller.
+struct CommunityPostDTO: Content {
+    let id: UUID
+    let title: String
+    let body: String
+    let authorID: UUID
+    let authorName: String
+    let isPinned: Bool
+    let likeCount: Int
+    let commentCount: Int
+    let likedByMe: Bool
+    let isMine: Bool
+    /// Caller may pin/remove any post here (community moderator/owner or app admin).
+    let canModerate: Bool
+    let createdAt: Date?
+}
+
+struct CreateCommunityPostRequest: Content {
+    let title: String
+    let body: String
+}
+
+struct CommunityPostCommentDTO: Content {
+    let id: UUID
+    let authorID: UUID
+    let authorName: String
+    let body: String
+    let createdAt: Date?
+    let isMine: Bool
+    /// Author, community moderator/owner, or app admin.
+    let canDelete: Bool
+}
+
+struct CreateCommunityPostCommentRequest: Content {
+    let body: String
+}
+
+/// A community member with their role, for the manage-members sheet.
+struct CommunityMemberDTO: Content {
+    let userID: UUID
+    let displayName: String
+    let name: String?
+    let role: String
+    let avatarBase64: String?
+    let joinedAt: Date?
+}
+
+/// Owner-only role change: "moderator" or "member".
+struct UpdateMemberRoleRequest: Content {
+    let role: String
+}
+
 // MARK: - Community chat
 
 struct CommunityMessageDTO: Content {

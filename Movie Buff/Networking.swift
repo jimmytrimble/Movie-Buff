@@ -974,6 +974,106 @@ final class CommunityService {
         )
     }
 
+    // MARK: Community board (forum)
+
+    func posts(_ communityID: UUID, before: UUID? = nil) async throws -> [CommunityPostDTO] {
+        var query: [URLQueryItem] = []
+        if let before { query.append(URLQueryItem(name: "before", value: before.uuidString)) }
+        return try await client.request(
+            path: "/communities/\(communityID.uuidString)/posts",
+            query: query,
+            authorized: true
+        )
+    }
+
+    func createPost(_ communityID: UUID, title: String, body: String) async throws -> CommunityPostDTO {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/posts",
+            method: "POST",
+            body: CreateCommunityPostRequest(title: title, body: body),
+            authorized: true
+        )
+    }
+
+    func deletePost(_ communityID: UUID, postID: UUID) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/communities/\(communityID.uuidString)/posts/\(postID.uuidString)",
+            method: "DELETE",
+            authorized: true
+        )
+    }
+
+    func togglePin(_ communityID: UUID, postID: UUID) async throws -> CommunityPostDTO {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/posts/\(postID.uuidString)/pin",
+            method: "POST",
+            authorized: true
+        )
+    }
+
+    func toggleLike(_ communityID: UUID, postID: UUID) async throws -> CommunityPostDTO {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/posts/\(postID.uuidString)/like",
+            method: "POST",
+            authorized: true
+        )
+    }
+
+    func postComments(_ communityID: UUID, postID: UUID, before: UUID? = nil) async throws -> [CommunityPostCommentDTO] {
+        var query: [URLQueryItem] = []
+        if let before { query.append(URLQueryItem(name: "before", value: before.uuidString)) }
+        return try await client.request(
+            path: "/communities/\(communityID.uuidString)/posts/\(postID.uuidString)/comments",
+            query: query,
+            authorized: true
+        )
+    }
+
+    func addPostComment(_ communityID: UUID, postID: UUID, body: String) async throws -> CommunityPostCommentDTO {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/posts/\(postID.uuidString)/comments",
+            method: "POST",
+            body: CreateCommunityPostCommentRequest(body: body),
+            authorized: true
+        )
+    }
+
+    func deletePostComment(_ communityID: UUID, postID: UUID, commentID: UUID) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/communities/\(communityID.uuidString)/posts/\(postID.uuidString)/comments/\(commentID.uuidString)",
+            method: "DELETE",
+            authorized: true
+        )
+    }
+
+    // MARK: Members & roles
+
+    func members(_ communityID: UUID) async throws -> [CommunityMemberDTO] {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/members",
+            authorized: true
+        )
+    }
+
+    /// Owner-only: role = "moderator" | "member".
+    func updateMemberRole(_ communityID: UUID, userID: UUID, role: String) async throws -> CommunityMemberDTO {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/members/\(userID.uuidString)/role",
+            method: "POST",
+            body: UpdateMemberRoleRequest(role: role),
+            authorized: true
+        )
+    }
+
+    /// Owner/moderator: ban a member from the community.
+    func banMember(_ communityID: UUID, userID: UUID) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/communities/\(communityID.uuidString)/members/\(userID.uuidString)/ban",
+            method: "POST",
+            authorized: true
+        )
+    }
+
     // MARK: Community chat
 
     func messages(_ communityID: UUID, before: UUID? = nil) async throws -> [CommunityMessageDTO] {

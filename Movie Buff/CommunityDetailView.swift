@@ -18,6 +18,7 @@ struct CommunityDetailView: View {
     @State private var showingLeaveConfirm = false
     @State private var showingJoinGuidelines = false
     @State private var showingReport = false
+    @State private var showingMembers = false
 
     @State private var rooms: [CommunityRoomDTO] = []
     @State private var events: [CommunityEventDTO] = []
@@ -48,6 +49,7 @@ struct CommunityDetailView: View {
                 joinButton
                 if current.isMember {
                     chatSection
+                    boardSection
                     eventsSection
                     partiesSection
                     roomsSection
@@ -86,6 +88,13 @@ struct CommunityDetailView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    if current.isMember {
+                        Button {
+                            showingMembers = true
+                        } label: {
+                            Label("Members", systemImage: "person.3")
+                        }
+                    }
                     Button {
                         showingReport = true
                     } label: {
@@ -108,6 +117,17 @@ struct CommunityDetailView: View {
         .sheet(isPresented: $showingReport) {
             CommunityReportSheet(communityName: current.name) { reason in
                 await submitReport(reason)
+            }
+        }
+        .sheet(isPresented: $showingMembers) {
+            NavigationStack {
+                CommunityMembersView(community: current)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { showingMembers = false }
+                                .foregroundStyle(Theme.accent)
+                        }
+                    }
             }
         }
         .sheet(isPresented: $showingCreateRoom, onDismiss: {
@@ -465,6 +485,33 @@ struct CommunityDetailView: View {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .stroke(Theme.gold.opacity(0.35), lineWidth: 1)
             )
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Doorway into the community board (forum) — posts, likes, and comments.
+    private var boardSection: some View {
+        NavigationLink {
+            CommunityBoardView(community: current)
+        } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle().fill(Theme.gold.opacity(0.14)).frame(width: 44, height: 44)
+                    Image(systemName: "newspaper.fill")
+                        .font(.headline).foregroundStyle(Theme.gold)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Community board")
+                        .font(.subheadline.weight(.bold)).foregroundStyle(Theme.textPrimary)
+                    Text("Posts and discussions from members")
+                        .font(.caption).foregroundStyle(Theme.textSecondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold)).foregroundStyle(Theme.textSecondary)
+            }
+            .padding(14)
+            .cardStyle(cornerRadius: 14)
         }
         .buttonStyle(.plain)
     }

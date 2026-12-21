@@ -75,6 +75,60 @@ nonisolated struct CommunityDTO: Codable, Identifiable, Hashable {
     let hasAcceptedGuidelines: Bool
 }
 
+// MARK: - Community board (forum)
+
+nonisolated struct CommunityPostDTO: Codable, Identifiable, Hashable {
+    let id: UUID
+    let title: String
+    let body: String
+    let authorID: UUID
+    let authorName: String
+    let isPinned: Bool
+    let likeCount: Int
+    let commentCount: Int
+    let likedByMe: Bool
+    let isMine: Bool
+    /// Caller can pin/remove posts here (community moderator/owner or app admin).
+    let canModerate: Bool
+    let createdAt: Date?
+}
+
+nonisolated struct CommunityPostCommentDTO: Codable, Identifiable, Hashable {
+    let id: UUID
+    let authorID: UUID
+    let authorName: String
+    let body: String
+    let createdAt: Date?
+    let isMine: Bool
+    let canDelete: Bool
+}
+
+nonisolated struct CreateCommunityPostRequest: Codable {
+    let title: String
+    let body: String
+}
+
+nonisolated struct CreateCommunityPostCommentRequest: Codable {
+    let body: String
+}
+
+/// A community member with their role, for the members sheet.
+nonisolated struct CommunityMemberDTO: Codable, Identifiable, Hashable {
+    let userID: UUID
+    let displayName: String
+    let name: String?
+    let role: String
+    let avatarBase64: String?
+    let joinedAt: Date?
+
+    var id: UUID { userID }
+    var avatarImageData: Data? { avatarBase64.flatMap { Data(base64Encoded: $0) } }
+}
+
+nonisolated struct UpdateMemberRoleRequest: Codable {
+    let role: String
+}
+
 /// A user-proposed community gathering votes to go live (Phase 1b).
 nonisolated struct CommunityProposalDTO: Codable, Identifiable, Hashable {
     let id: UUID

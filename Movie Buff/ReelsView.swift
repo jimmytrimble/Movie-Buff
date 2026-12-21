@@ -218,7 +218,6 @@ private struct TrailerCard: View {
 
     @Environment(AuthStore.self) private var auth
     @Environment(\.openURL) private var openURL
-    @State private var showOverlay = true
     @State private var isSaved = false
     @State private var isSaving = false
     @State private var navToDetail = false
@@ -245,6 +244,13 @@ private struct TrailerCard: View {
 
     /// The video only plays when it's the active card AND the user hasn't paused it.
     private var isPlaying: Bool { isActive && !isPaused }
+
+    /// Controls stay off the video while it plays. A single tap pauses and
+    /// reveals them; when the video can't play at all there's nothing to block,
+    /// so they're always up.
+    private var overlayVisible: Bool {
+        isPaused || playbackFailed || reel.youtubeID == nil
+    }
 
     var body: some View {
         ZStack {
@@ -322,7 +328,7 @@ private struct TrailerCard: View {
                     .allowsHitTesting(false)
             }
 
-            if showOverlay { overlay }
+            if overlayVisible { overlay }
 
             // Double-tap "like" burst (Instagram-style).
             if showHeartBurst {
@@ -338,7 +344,7 @@ private struct TrailerCard: View {
         // Card-wide tap handling. Gestures live on the whole card so the info
         // overlay's gradient can't swallow them; the action buttons are real
         // controls, so they still take priority over these taps.
-        // Single tap → play/pause, double tap → show/hide the info overlay.
+        // Single tap → pause + reveal controls (resume hides them), double tap → like.
         .contentShape(Rectangle())
         .onTapGesture(count: 2) {
             likeFromDoubleTap()
