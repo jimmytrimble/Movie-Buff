@@ -229,6 +229,9 @@ nonisolated struct FriendDTO: Codable, Identifiable, Hashable {
     let user: UserDTO
     let status: FriendshipStatus
     let direction: FriendDirection
+    /// When the friendship was accepted (request time for pending rows).
+    /// Optional — older servers don't send it.
+    let since: Date?
 
     var id: UUID { friendshipID }
 

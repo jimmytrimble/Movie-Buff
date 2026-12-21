@@ -58,7 +58,8 @@ struct FriendController: RouteCollection {
                 friendshipID: try friendship.requireID(),
                 user: try UserDTO(otherUser),
                 status: friendship.status,
-                direction: iAmRequester ? .outgoing : .incoming
+                direction: iAmRequester ? .outgoing : .incoming,
+                since: friendship.updatedAt ?? friendship.createdAt
             )
         }
     }
@@ -162,7 +163,8 @@ struct FriendController: RouteCollection {
             friendshipID: try friendship.requireID(),
             user: try UserDTO(target),
             status: friendship.status,
-            direction: .outgoing
+            direction: .outgoing,
+            since: friendship.createdAt
         )
     }
 
@@ -197,7 +199,8 @@ struct FriendController: RouteCollection {
             friendshipID: try friendship.requireID(),
             user: try UserDTO(friendship.requester),
             status: friendship.status,
-            direction: .incoming
+            direction: .incoming,
+            since: friendship.updatedAt ?? friendship.createdAt
         )
     }
 

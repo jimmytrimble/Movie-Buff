@@ -123,6 +123,23 @@ final class NotificationsStore {
     }
 }
 
+/// Sort order for the accepted-friends section.
+enum FriendSort: String, CaseIterable, Identifiable {
+    case recent = "Recently added"
+    case name = "Name"
+    case username = "Username"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .recent: return "clock"
+        case .name: return "textformat"
+        case .username: return "at"
+        }
+    }
+}
+
 struct FriendsView: View {
     @Environment(NotificationsStore.self) private var notifications
     @Environment(AuthStore.self) private var auth
@@ -140,6 +157,7 @@ struct FriendsView: View {
     @State private var showingMessages = false
     @State private var messagesUnread = 0
     @State private var activeParty: WatchPartyDTO?
+    @AppStorage("friendsSort") private var friendsSortRaw = FriendSort.recent.rawValue
 
     private let service = FriendService()
     private let messageService = MessageService()
@@ -152,6 +170,32 @@ struct FriendsView: View {
     }
     private var accepted: [FriendDTO] {
         notifications.friends.filter { $0.status == .accepted }
+    }
+    private var friendsSort: FriendSort {
+        FriendSort(rawValue: friendsSortRaw) ?? .recent
+    }
+    private var sortedAccepted: [FriendDTO] {
+        let friends = accepted
+        switch friendsSort {
+        case .recent:
+            // The server already returns newest-first; only re-sort when the
+            // dates are present (older servers omit `since`).
+            guard friends.contains(where: { $0.since != nil }) else { return friends }
+            return friends.sorted { ($0.since ?? .distantPast) > ($1.since ?? .distantPast) }
+        case .name:
+            return friends.sorted {
+                sortName(for: $0).localizedCaseInsensitiveCompare(sortName(for: $1)) == .orderedAscending
+            }
+        case .username:
+            return friends.sorted {
+                $0.displayLabel.localizedCaseInsensitiveCompare($1.displayLabel) == .orderedAscending
+            }
+        }
+    }
+    /// Real name when set, otherwise the handle — what "sort by name" means.
+    private func sortName(for friend: FriendDTO) -> String {
+        if let name = friend.user.name, !name.isEmpty { return name }
+        return friend.displayLabel
     }
     private var outgoing: [FriendDTO] {
         notifications.friends.filter { $0.status == .pending && $0.direction == .outgoing }
@@ -213,9 +257,11 @@ struct FriendsView: View {
                 }
 
                 if !accepted.isEmpty {
-                    SectionHeader("Friends", count: accepted.count)
-                        .friendsListRow(top: 14, bottom: 2)
-                    ForEach(accepted) { friend in
+                    SectionHeader("Friends", count: accepted.count) {
+                        if accepted.count > 1 { sortMenu }
+                    }
+                    .friendsListRow(top: 14, bottom: 2)
+                    ForEach(sortedAccepted) { friend in
                         FriendCardRow(friend: friend)
                             .background {
                                 // Invisible link so the card navigates without the
@@ -579,6 +625,26 @@ struct FriendsView: View {
             try? await partyService.end(party.id)
         }
         await notifications.refreshWatchParties()
+    }
+
+    /// Sort picker for the Friends section — persists across launches.
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort by", selection: $friendsSortRaw) {
+                ForEach(FriendSort.allCases) { sort in
+                    Label(sort.rawValue, systemImage: sort.icon).tag(sort.rawValue)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.up.arrow.down")
+                Text(friendsSort.rawValue)
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Theme.accent)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Theme.fill, in: Capsule())
+        }
     }
 
     // MARK: Incoming requests rail

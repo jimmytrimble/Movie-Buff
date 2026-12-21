@@ -9,6 +9,10 @@ struct FriendDTO: Content {
     let user: UserDTO
     let status: FriendshipStatus
     let direction: Direction
+    /// When the friendship was last advanced — acceptance time for accepted
+    /// rows, request time for pending ones. Feeds the client's
+    /// "recently added" sort.
+    let since: Date?
 
     enum Direction: String, Content {
         case outgoing
