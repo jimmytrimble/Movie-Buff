@@ -109,7 +109,11 @@ struct HomeView: View {
     var body: some View {
         TabView {
             NavigationStack { BrowseView() }
-                .tabItem { Label("Browse", systemImage: "film.circle") }
+                .tabItem { Label("Browse", systemImage: "play.house") }
+                .toolbarBackground(Theme.background, for: .tabBar)
+                .toolbarBackground(.visible, for: .tabBar)
+            NavigationStack { TheatersView() }
+                .tabItem { Label("Theaters", systemImage: "theatermasks.fill") }
                 .toolbarBackground(Theme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
             NavigationStack {
@@ -127,11 +131,7 @@ struct HomeView: View {
                     }
                 }
             }
-                .tabItem { Label("Reels", systemImage: "play.house") }
-                .toolbarBackground(Theme.background, for: .tabBar)
-                .toolbarBackground(.visible, for: .tabBar)
-            NavigationStack { DiscoverView() }
-                .tabItem { Label("Find", systemImage: "sparkles") }
+                .tabItem { Label("Reels", systemImage: "film.circle") }
                 .toolbarBackground(Theme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
             NavigationStack {
@@ -153,8 +153,8 @@ struct HomeView: View {
                 .toolbarBackground(Theme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
                 .badge(notifications.watchPartyInviteCount)
-            NavigationStack { TheatersView() }
-                .tabItem { Label("Theaters", systemImage: "theatermasks.fill") }
+            NavigationStack { DiscoverView() }
+                .tabItem { Label("Find", systemImage: "sparkles") }
                 .toolbarBackground(Theme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
         }

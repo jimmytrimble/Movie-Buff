@@ -194,6 +194,122 @@ enum DemoProfileSeeder {
         ),
     ]
 
+    // MARK: - Filler profiles (for pre-existing accounts outside the roster)
+
+    /// Profile material assigned to accounts that already exist in the database
+    /// but aren't part of the demo roster (hand-made test users). Same
+    /// fill-blanks-only rules as personas; handles/emails are kept as-is.
+    struct FillerProfile {
+        let fullName: String
+        let bio: String
+        let interests: [String]
+        let services: [String]
+        /// pravatar.cc portrait index (1–70), distinct from the roster's.
+        let avatarIndex: Int
+        let saved: [SeedTitle]
+        /// Subset of `saved` imdbIDs rated thumbs-up.
+        let loved: [String]
+    }
+
+    static let fillers: [FillerProfile] = [
+        FillerProfile(
+            fullName: "Jordan Kim",
+            bio: "If something explodes in the first ten minutes, I'm in. Gym playlist is 90% movie scores.",
+            interests: ["Action", "Thriller"], services: ["Netflix", "Max"],
+            avatarIndex: 5,
+            saved: [johnWick, madMax, darkKnight, inception, matrix, endgame],
+            loved: ["tt2911666", "tt1392190", "tt0468569"]
+        ),
+        FillerProfile(
+            fullName: "Priya Shah",
+            bio: "Comfort movies on repeat and proud of it. Popcorn with way too much butter.",
+            interests: ["Comedy", "Rom-Coms"], services: ["Hulu", "Prime Video"],
+            avatarIndex: 8,
+            saved: [barbie, bridesmaids, budapest, princessBride, tenThings, laLaLand],
+            loved: ["tt1478338", "tt0093779"]
+        ),
+        FillerProfile(
+            fullName: "Diego Alvarez",
+            bio: "Chasing that feeling the first Godfather watch gave me. Slow cinema apologist.",
+            interests: ["Drama", "Classics"], services: ["Netflix", "Criterion Channel"],
+            avatarIndex: 9,
+            saved: [shawshank, godfather, pulpFiction, moonlight, whiplash, parasite],
+            loved: ["tt0111161", "tt0068646", "tt2582802"]
+        ),
+        FillerProfile(
+            fullName: "Maya Thompson",
+            bio: "Watches horror through my fingers but never turns it off. Jump scares are cardio.",
+            interests: ["Horror", "Thriller"], services: ["Shudder", "Netflix", "Tubi"],
+            avatarIndex: 11,
+            saved: [scream, quietPlace, getOut, conjuring, goneGirl, se7en],
+            loved: ["tt0117571", "tt5052448"]
+        ),
+        FillerProfile(
+            fullName: "Ethan Walker",
+            bio: "Give me a spaceship and a moral dilemma. Rewatches Interstellar every launch window.",
+            interests: ["Sci-Fi", "Adventure"], services: ["Apple TV+", "Disney+"],
+            avatarIndex: 16,
+            saved: [interstellar, arrival, dune, bladeRunner, alien, eeaao],
+            loved: ["tt0816692", "tt1160419", "tt0078748"]
+        ),
+        FillerProfile(
+            fullName: "Lena Fischer",
+            bio: "Subtitles always on. Collecting the world one film at a time.",
+            interests: ["Indie", "Anime", "Classics"], services: ["MUBI", "Crunchyroll"],
+            avatarIndex: 22,
+            saved: [parasite, spiritedAway, yourName, mononoke, casablanca, budapest],
+            loved: ["tt6751668", "tt0245429"]
+        ),
+        FillerProfile(
+            fullName: "Omar Haddad",
+            bio: "Plot twists are my love language. Currently re-solving movies I've already seen.",
+            interests: ["Thriller", "Mystery"], services: ["Netflix", "Peacock"],
+            avatarIndex: 25,
+            saved: [se7en, fightClub, knivesOut, goneGirl, lambs, darkKnight],
+            loved: ["tt0137523", "tt8946378", "tt0102926"]
+        ),
+        FillerProfile(
+            fullName: "Grace Park",
+            bio: "Blanket, tea, and a movie I've seen twelve times. New releases can wait.",
+            interests: ["Fantasy", "Romance", "Anime"], services: ["Netflix", "Hulu", "Crunchyroll"],
+            avatarIndex: 28,
+            saved: [princessBride, howls, spiritedAway, laLaLand, notebook, titanic],
+            loved: ["tt0347149", "tt0093779"]
+        ),
+        FillerProfile(
+            fullName: "Tom Becker",
+            bio: "Black-and-white doesn't mean boring. Ask me about my Hitchcock ranking.",
+            interests: ["Classics", "Documentary"], services: ["Criterion Channel", "Pluto TV"],
+            avatarIndex: 31,
+            saved: [casablanca, angryMen, rearWindow, godfather, shawshank, psycho],
+            loved: ["tt0047396", "tt0050083"]
+        ),
+        FillerProfile(
+            fullName: "Zoe Laurent",
+            bio: "A24 release calendar is my actual calendar. Festival lines build character.",
+            interests: ["Indie", "Horror", "Drama"], services: ["Max", "MUBI", "AMC+"],
+            avatarIndex: 36,
+            saved: [ladyBird, moonlight, hereditary, midsommar, eeaao, whiplash],
+            loved: ["tt4925292", "tt7784604", "tt6710474"]
+        ),
+        FillerProfile(
+            fullName: "Sam Rivera",
+            bio: "Read the comic, watched the movie, bought the poster. Post-credit scene loyalist.",
+            interests: ["Marvel", "Action", "Anime"], services: ["Disney+", "Crunchyroll"],
+            avatarIndex: 38,
+            saved: [spiderVerse, gotg, ironMan, endgame, akira, matrix],
+            loved: ["tt4633694", "tt2015381", "tt0094625"]
+        ),
+        FillerProfile(
+            fullName: "Ava Collins",
+            bio: "If I didn't cry, was it even a movie? Keeps tissues next to the remote.",
+            interests: ["Romance", "Drama"], services: ["Netflix", "Prime Video"],
+            avatarIndex: 40,
+            saved: [titanic, notebook, laLaLand, crazyRich, moonlight, arrival],
+            loved: ["tt0120338", "tt0332280"]
+        ),
+    ]
+
     // MARK: - Seeding
 
     private static func seedAll(_ app: Application) async {
@@ -209,6 +325,8 @@ enum DemoProfileSeeder {
             }
         }
         app.logger.info("Demo profiles seeded (\(personas.count) personas).")
+        await enrichRemainingUsers(app, omdb: omdb)
+        await befriendTarget(app)
     }
 
     private static func seed(_ persona: Persona, omdb: OMDBService?, app: Application) async throws {
@@ -295,6 +413,156 @@ enum DemoProfileSeeder {
                 .map { $0.trimmingCharacters(in: .whitespaces) } ?? []
             try await ReelRating(userID: userID, imdbID: imdbID, rating: .up, genres: genres)
                 .save(on: db)
+        }
+    }
+
+    // MARK: - Enrich pre-existing accounts
+
+    /// The display name of the account whose friends list should look full.
+    /// Its own profile is left untouched (it's the account the owner signs
+    /// into), but every other user auto-befriends it.
+    private static var friendTargetName: String {
+        Environment.get("DEMO_FRIEND_TARGET") ?? "TestingAccount"
+    }
+
+    /// Gives every non-roster account a full profile too: real name, bio,
+    /// interests, services, a stock portrait, and (only when the account has
+    /// no saved titles of its own) a themed saved list + a few loved ratings.
+    /// Fill-blanks-only, so anything a human typed stays. The friend-target
+    /// account is skipped — the owner signs into that one.
+    private static func enrichRemainingUsers(_ app: Application, omdb: OMDBService?) async {
+        do {
+            let demoEmails = Set(personas.map(\.email))
+            let demoHandles = Set(personas.map(\.handle))
+            let targetName = friendTargetName.lowercased()
+            let candidates = try await User.query(on: app.db).all()
+                .filter { !demoEmails.contains($0.email) && !demoHandles.contains($0.displayName) }
+                .filter { !$0.email.hasSuffix("@demo.moviebuff.app") }
+                .filter { $0.displayName.lowercased() != targetName }
+                .sorted { ($0.id?.uuidString ?? "") < ($1.id?.uuidString ?? "") }
+            guard !candidates.isEmpty else { return }
+            for (index, user) in candidates.enumerated() {
+                do {
+                    try await enrich(user, with: fillers[index % fillers.count], omdb: omdb, app: app)
+                } catch {
+                    app.logger.warning("Demo enrich failed for \(user.displayName): \(error)")
+                }
+            }
+            app.logger.info("Enriched \(candidates.count) existing account(s) with full profiles.")
+        } catch {
+            app.logger.warning("Demo enrichment pass failed: \(error)")
+        }
+    }
+
+    private static func enrich(_ user: User, with filler: FillerProfile, omdb: OMDBService?, app: Application) async throws {
+        let db = app.db
+
+        if user.name?.isEmpty != false { user.name = filler.fullName }
+        if user.bio?.isEmpty != false { user.bio = filler.bio }
+        if InterestTags.parse(user.interests).isEmpty {
+            user.interests = InterestTags.serialize(filler.interests)
+        }
+        if InterestTags.parse(user.services).isEmpty {
+            user.services = InterestTags.serialize(filler.services)
+        }
+        user.isPublic = true
+        try await user.save(on: db)
+        let userID = try user.requireID()
+
+        if user.avatarData == nil, let data = await fetchAvatar(index: filler.avatarIndex, app: app) {
+            user.avatarData = data
+            user.avatarContentType = "image/jpeg"
+            try await user.save(on: db)
+        }
+
+        // Only hand out a taste if the account has none of its own — unlike the
+        // roster, these are real test accounts and shouldn't get titles mixed
+        // into lists someone curated by hand.
+        let savedCount = try await SavedMovie.query(on: db).filter(\.$user.$id == userID).count()
+        guard savedCount == 0 else { return }
+
+        var details: [String: OMDBMovieDetail] = [:]
+        for title in filler.saved {
+            if let omdb, details[title.imdbID] == nil {
+                details[title.imdbID] = try? await omdb.detail(imdbID: title.imdbID)
+            }
+            let detail = details[title.imdbID]
+            let poster: String? = {
+                guard let p = detail?.poster, p != "N/A", !p.isEmpty else { return nil }
+                return p
+            }()
+            try await SavedMovie(
+                userID: userID,
+                imdbID: title.imdbID,
+                title: detail?.title ?? title.title,
+                year: detail?.year ?? title.year,
+                posterURL: poster
+            ).save(on: db)
+        }
+
+        let ratingCount = try await ReelRating.query(on: db).filter(\.$user.$id == userID).count()
+        guard ratingCount == 0 else { return }
+        for imdbID in filler.loved {
+            if let omdb, details[imdbID] == nil {
+                details[imdbID] = try? await omdb.detail(imdbID: imdbID)
+            }
+            let genres = details[imdbID]?.genre?
+                .components(separatedBy: ",")
+                .map { $0.trimmingCharacters(in: .whitespaces) } ?? []
+            try await ReelRating(userID: userID, imdbID: imdbID, rating: .up, genres: genres)
+                .save(on: db)
+        }
+    }
+
+    // MARK: - Auto-befriend the test account
+
+    /// Makes every other account an accepted friend of the target account
+    /// (default "TestingAccount", override with `DEMO_FRIEND_TARGET`), so its
+    /// friends list is fully populated. Existing rows are respected: pending
+    /// invites get accepted, blocked stays blocked.
+    private static func befriendTarget(_ app: Application) async {
+        do {
+            let allUsers = try await User.query(on: app.db).all()
+            guard let target = allUsers.first(where: {
+                $0.displayName.lowercased() == friendTargetName.lowercased()
+            }), let targetID = target.id else {
+                app.logger.notice("Demo friend target '\(friendTargetName)' not found — skipping auto-befriend.")
+                return
+            }
+
+            let existing = try await Friendship.query(on: app.db)
+                .group(.or) { or in
+                    or.filter(\.$requester.$id == targetID)
+                    or.filter(\.$addressee.$id == targetID)
+                }
+                .all()
+            var byOtherUser: [UUID: Friendship] = [:]
+            for friendship in existing {
+                let other = friendship.$requester.id == targetID
+                    ? friendship.$addressee.id
+                    : friendship.$requester.id
+                byOtherUser[other] = friendship
+            }
+
+            var added = 0
+            for user in allUsers {
+                guard let userID = user.id, userID != targetID else { continue }
+                if let friendship = byOtherUser[userID] {
+                    guard friendship.status == .pending else { continue }  // accepted/blocked: leave as-is
+                    friendship.status = .accepted
+                    try await friendship.save(on: app.db)
+                    added += 1
+                } else {
+                    try await Friendship(requesterID: userID, addresseeID: targetID, status: .accepted)
+                        .save(on: app.db)
+                    added += 1
+                }
+            }
+            if added > 0 {
+                app.logger.info("Auto-befriended \(added) user(s) with \(target.displayName).")
+            }
+        } catch {
+            app.logger.warning("Demo auto-befriend failed: \(error)")
         }
     }
 
