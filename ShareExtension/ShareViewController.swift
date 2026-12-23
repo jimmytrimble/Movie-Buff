@@ -48,9 +48,12 @@ final class ShareModel {
     }
 
     private(set) var phase: Phase = .analyzing
+    /// Titles literally found in the shared content — preselected.
     private(set) var matches: [ExtractedMovie] = []
+    /// Titles inferred from context ("could it be one of these?") — never preselected.
+    private(set) var suggestions: [ExtractedMovie] = []
     private(set) var unmatched: [String] = []
-    /// imdbIDs the user has chosen to save (defaults to all matches).
+    /// imdbIDs the user has chosen to save (defaults to all explicit matches).
     var selected: Set<String> = []
 
     private weak var extensionContext: NSExtensionContext?
@@ -78,7 +81,7 @@ final class ShareModel {
 
         let text = await gatherSharedText()
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            phase = .error("Couldn't find any text to analyze. Try sharing a screenshot or selecting the post's caption.")
+            phase = .error("Couldn't read that post. Try sharing a screenshot of it, or select and share the caption text.")
             return
         }
 
@@ -91,11 +94,28 @@ final class ShareModel {
                 phase = .empty
                 return
             }
-            let response = try await ShareAPI(token: token).resolveTitles(titles)
-            matches = response.matches
-            unmatched = response.unmatched
+
+            // Resolve named titles and inferred guesses separately so guesses can
+            // be offered without ever being preselected.
+            let explicit = titles.filter(\.isExplicit)
+            let guessed = titles.filter { !$0.isExplicit }
+            let api = ShareAPI(token: token)
+            async let explicitResolved = explicit.isEmpty
+                ? ExtractResponse(matches: [], unmatched: [])
+                : api.resolveTitles(explicit)
+            async let guessedResolved = guessed.isEmpty
+                ? ExtractResponse(matches: [], unmatched: [])
+                : api.resolveTitles(guessed)
+
+            let (found, inferred) = try await (explicitResolved, guessedResolved)
+            matches = found.matches
+            let foundIDs = Set(found.matches.map(\.id))
+            suggestions = inferred.matches.filter { !foundIDs.contains($0.id) }
+            // Only report misses for titles that were actually in the post;
+            // a guess that doesn't resolve is just noise.
+            unmatched = found.unmatched
             selected = Set(matches.map(\.id))
-            phase = matches.isEmpty ? .empty : .review
+            phase = (matches.isEmpty && suggestions.isEmpty) ? .empty : .review
         } catch let error as ShareAPIError {
             handle(error)
         } catch {
@@ -116,7 +136,7 @@ final class ShareModel {
             phase = .signInRequired
             return
         }
-        let chosen = matches.filter { selected.contains($0.id) }
+        let chosen = (matches + suggestions).filter { selected.contains($0.id) }
         guard !chosen.isEmpty else { return }
 
         phase = .saving
@@ -163,16 +183,27 @@ final class ShareModel {
     // MARK: Input gathering
 
     /// Collects every usable piece of text from the shared items: the share
-    /// sheet's attributed text, plain-text attachments, URLs, OCR of any shared
-    /// image, and — for a shared video — on-screen text plus narration. Joined
-    /// into one blob for on-device extraction.
+    /// sheet's attributed text, plain-text attachments, OCR of any shared image,
+    /// and — for a shared video — on-screen text plus narration. Shared URLs are
+    /// NOT fed to the model as raw strings (a bare link has no movie signal and
+    /// invites hallucination); instead their link-preview metadata is fetched,
+    /// which is where Threads/X/Instagram put the post's caption. Sections are
+    /// labeled so the model knows what it's reading.
     private func gatherSharedText() async -> String {
         guard let items = extensionContext?.inputItems as? [NSExtensionItem] else { return "" }
 
-        var pieces: [String] = []
+        var captions: [String] = []
+        var media: [String] = []
+        var urls: [URL] = []
+
         for item in items {
             if let text = item.attributedContentText?.string, !text.isEmpty {
-                pieces.append(text)
+                // Some hosts put the post URL here instead of the caption.
+                if let url = Self.asWebURL(text) {
+                    urls.append(url)
+                } else {
+                    captions.append(text)
+                }
             }
             for provider in item.attachments ?? [] {
                 if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
@@ -182,25 +213,63 @@ final class ShareModel {
                     if let videoURL = await loadVideo(from: provider) {
                         phase = .analyzingVideo
                         let text = await VideoAnalyzer().analyze(url: videoURL)
-                        if !text.isEmpty { pieces.append(text) }
+                        if !text.isEmpty { media.append(text) }
                     }
                 } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
                     if let image = await loadImage(from: provider),
                        let text = await recognizeText(in: image) {
-                        pieces.append(text)
+                        media.append(text)
                     }
                 } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
                     if let text = await loadText(from: provider) {
-                        pieces.append(text)
+                        // Some hosts share the post URL as plain text.
+                        if let url = Self.asWebURL(text) {
+                            urls.append(url)
+                        } else {
+                            captions.append(text)
+                        }
                     }
                 } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
                     if let url = await loadURL(from: provider) {
-                        pieces.append(url.absoluteString)
+                        urls.append(url)
                     }
                 }
             }
         }
-        return pieces.joined(separator: "\n")
+
+        // Threads/X/IG usually share ONLY the post URL — the caption lives in the
+        // page's OpenGraph tags. Fetch it (first couple of links is plenty).
+        var previews: [String] = []
+        if !urls.isEmpty {
+            phase = .analyzing
+            let fetcher = LinkMetadataFetcher()
+            for url in urls.prefix(2) {
+                if let preview = await fetcher.previewText(for: url) {
+                    previews.append(preview)
+                }
+            }
+        }
+
+        var sections: [String] = []
+        if !captions.isEmpty {
+            sections.append("POST TEXT:\n" + captions.joined(separator: "\n"))
+        }
+        if !previews.isEmpty {
+            sections.append("LINK PREVIEW (page title + caption):\n" + previews.joined(separator: "\n"))
+        }
+        if !media.isEmpty {
+            sections.append("FROM THE IMAGE/VIDEO (on-screen text + narration):\n" + media.joined(separator: "\n"))
+        }
+        return sections.joined(separator: "\n\n")
+    }
+
+    /// A shared plain-text payload that is really just a web link.
+    private nonisolated static func asWebURL(_ text: String) -> URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.contains(" "), !trimmed.contains("\n"),
+              trimmed.lowercased().hasPrefix("http"),
+              let url = URL(string: trimmed), url.host != nil else { return nil }
+        return url
     }
 
     private func loadText(from provider: NSItemProvider) async -> String? {
@@ -368,17 +437,36 @@ struct ShareRootView: View {
 
     private var reviewList: some View {
         List {
-            Section {
-                ForEach(model.matches) { movie in
-                    Button {
-                        model.toggle(movie)
-                    } label: {
-                        MovieRow(movie: movie, isSelected: model.selected.contains(movie.id))
+            if !model.matches.isEmpty {
+                Section {
+                    ForEach(model.matches) { movie in
+                        Button {
+                            model.toggle(movie)
+                        } label: {
+                            MovieRow(movie: movie, isSelected: model.selected.contains(movie.id))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                } header: {
+                    Text("Found in the post · \(model.selected.count) selected")
                 }
-            } header: {
-                Text("\(model.selected.count) selected")
+            }
+
+            if !model.suggestions.isEmpty {
+                Section {
+                    ForEach(model.suggestions) { movie in
+                        Button {
+                            model.toggle(movie)
+                        } label: {
+                            MovieRow(movie: movie, isSelected: model.selected.contains(movie.id))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } header: {
+                    Text(model.matches.isEmpty ? "Could it be one of these?" : "Maybe also mentioned")
+                } footer: {
+                    Text("Best guesses from the post's context — tap any you want to save.")
+                }
             }
 
             if !model.unmatched.isEmpty {

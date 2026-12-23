@@ -80,9 +80,12 @@ enum ShareAPIError: LocalizedError {
 }
 
 /// A title extracted on-device, sent to the server for OMDB resolution.
+/// `isExplicit` = the title is literally written in the shared content;
+/// inferred candidates ride along as suggestions, never preselected.
 struct TitleGuess: Sendable {
     let title: String
     let year: String?
+    let isExplicit: Bool
 }
 
 struct ShareAPI {
