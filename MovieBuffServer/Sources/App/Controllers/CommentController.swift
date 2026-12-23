@@ -237,7 +237,11 @@ struct CommentController: RouteCollection {
             try await existing.delete(on: req.db)
             isLiked = false
         } else {
-            try await CommentLike(commentID: commentID, userID: userID).save(on: req.db)
+            do {
+                try await CommentLike(commentID: commentID, userID: userID).save(on: req.db)
+            } catch where isConstraintViolation(error) {
+                // Concurrent double-tap: the like already landed — that's the goal state.
+            }
             isLiked = true
         }
 

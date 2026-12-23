@@ -29,7 +29,8 @@ struct CommunityRoomController: RouteCollection {
 
     @Sendable
     func list(req: Request) async throws -> [CommunityRoomDTO] {
-        let (community, _, user) = try await load(req)
+        let (community, membership, user) = try await load(req)
+        try requireMember(membership)
         let callerID = try user.requireID()
         let rooms = try await CommunityRoom.query(on: req.db)
             .filter(\.$community.$id == community.requireID())

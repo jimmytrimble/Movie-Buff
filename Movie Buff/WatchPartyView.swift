@@ -72,6 +72,11 @@ struct WatchPartyTabView: View {
                 WatchPartyRootView(party: party, currentUserID: uid)
             }
         }
+        // Single MovieSummary registration for the Party tab's stack — deeper
+        // screens (movie detail → person filmography) link by value.
+        .navigationDestination(for: MovieSummary.self) { movie in
+            MovieDetailView(imdbID: movie.imdbID)
+        }
         .task { await notifications.refreshWatchParties() }
     }
 
@@ -461,7 +466,7 @@ struct WatchPartyBuilderView: View {
             onCreated(party)
             dismiss()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 }
@@ -591,10 +596,7 @@ struct FriendMultiPicker: View {
         selected[user.id] = user
     }
 
-    private func label(for user: UserDTO) -> String {
-        if let name = user.displayName, !name.isEmpty { return name }
-        return user.email
-    }
+    private func label(for user: UserDTO) -> String { user.displayLabel }
 
     private func runSearch() async {
         guard trimmed.count >= 2 else { searchResults = []; isSearching = false; return }

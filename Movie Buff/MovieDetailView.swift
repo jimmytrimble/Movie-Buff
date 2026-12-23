@@ -561,7 +561,7 @@ struct MovieDetailView: View {
                 imdbID: loaded.imdbID, type: nil, poster: loaded.poster
             ))
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
             sourcesState = .failed
         }
         // Saved/watched checks are premium-only; only ask the server when it'd succeed.

@@ -72,11 +72,26 @@ struct CommunityBoardController: RouteCollection {
             .filter(\.$community.$id == ctx.community.requireID())
             .with(\.$author)
             .sort(\.$createdAt, .descending)
+            .sort(\.$id, .descending)
 
+        // Cursor ref is scoped to THIS community, and ties on createdAt break on id
+        // so posts sharing a timestamp are neither skipped nor repeated.
         if let beforeID = req.query[UUID.self, at: "before"],
-           let ref = try await CommunityPost.find(beforeID, on: req.db),
-           let refDate = ref.createdAt {
-            query = query.filter(\.$createdAt < refDate).filter(\.$pinned == false)
+           let ref = try await CommunityPost.query(on: req.db)
+               .filter(\.$id == beforeID)
+               .filter(\.$community.$id == ctx.community.requireID())
+               .first(),
+           let refDate = ref.createdAt,
+           let refID = ref.id {
+            query = query
+                .group(.or) { or in
+                    or.filter(\.$createdAt < refDate)
+                    or.group(.and) { and in
+                        and.filter(\.$createdAt == refDate)
+                        and.filter(\.$id < refID)
+                    }
+                }
+                .filter(\.$pinned == false)
         } else {
             // First page: pinned posts lead, independent of age.
             let pinned = try await CommunityPost.query(on: req.db)
@@ -217,7 +232,11 @@ struct CommunityBoardController: RouteCollection {
             .first() {
             try await existing.delete(on: req.db)
         } else {
-            try await CommunityPostLike(postID: postID, userID: ctx.userID).save(on: req.db)
+            do {
+                try await CommunityPostLike(postID: postID, userID: ctx.userID).save(on: req.db)
+            } catch where isConstraintViolation(error) {
+                // Concurrent double-tap: the like already landed — that's the goal state.
+            }
         }
         return try await decorate([post], ctx: ctx, on: req.db).first!
     }
@@ -235,11 +254,24 @@ struct CommunityBoardController: RouteCollection {
             .filter(\.$post.$id == post.requireID())
             .with(\.$author)
             .sort(\.$createdAt, .descending)
+            .sort(\.$id, .descending)
 
+        // Same stable-cursor shape as the post list: ref scoped to this post,
+        // id as the tiebreaker for equal timestamps.
         if let beforeID = req.query[UUID.self, at: "before"],
-           let ref = try await CommunityPostComment.find(beforeID, on: req.db),
-           let refDate = ref.createdAt {
-            query = query.filter(\.$createdAt < refDate)
+           let ref = try await CommunityPostComment.query(on: req.db)
+               .filter(\.$id == beforeID)
+               .filter(\.$post.$id == post.requireID())
+               .first(),
+           let refDate = ref.createdAt,
+           let refID = ref.id {
+            query = query.group(.or) { or in
+                or.filter(\.$createdAt < refDate)
+                or.group(.and) { and in
+                    and.filter(\.$createdAt == refDate)
+                    and.filter(\.$id < refID)
+                }
+            }
         }
 
         let comments = try await query.limit(commentPageSize).all()
@@ -333,7 +365,11 @@ struct CommunityBoardController: RouteCollection {
             .first() {
             try await existing.delete(on: req.db)
         } else {
-            try await CommunityPostCommentLike(commentID: commentID, userID: ctx.userID).save(on: req.db)
+            do {
+                try await CommunityPostCommentLike(commentID: commentID, userID: ctx.userID).save(on: req.db)
+            } catch where isConstraintViolation(error) {
+                // Concurrent double-tap: the like already landed — that's the goal state.
+            }
         }
         return try await decorateComments([comment], ctx: ctx, on: req.db).first!
     }
@@ -473,23 +509,27 @@ struct CommunityBoardController: RouteCollection {
         guard !posts.isEmpty else { return [] }
         let ids = posts.compactMap { $0.id }
 
-        let likes = try await CommunityPostLike.query(on: db)
-            .filter(\.$post.$id ~~ ids)
-            .all()
-        let comments = try await CommunityPostComment.query(on: db)
-            .filter(\.$post.$id ~~ ids)
-            .all()
-
+        // Counts via COUNT queries — never load every like/comment row into
+        // memory (a popular post would otherwise pull tens of thousands of rows
+        // per page view). Page sizes are small, so one count per post is fine.
         var likeCounts: [UUID: Int] = [:]
-        var mine: Set<UUID> = []
-        for like in likes {
-            likeCounts[like.$post.id, default: 0] += 1
-            if like.$user.id == ctx.userID { mine.insert(like.$post.id) }
-        }
         var commentCounts: [UUID: Int] = [:]
-        for comment in comments {
-            commentCounts[comment.$post.id, default: 0] += 1
+        for id in ids {
+            likeCounts[id] = try await CommunityPostLike.query(on: db)
+                .filter(\.$post.$id == id)
+                .count()
+            commentCounts[id] = try await CommunityPostComment.query(on: db)
+                .filter(\.$post.$id == id)
+                .count()
         }
+        // The viewer's own likes: one bounded query (≤ one row per post on the page).
+        let mine = Set(
+            try await CommunityPostLike.query(on: db)
+                .filter(\.$post.$id ~~ ids)
+                .filter(\.$user.$id == ctx.userID)
+                .all()
+                .map { $0.$post.id }
+        )
 
         let moderator = canModerate(ctx)
         let roles = try await roleMap(for: posts.map { $0.$author.id }, ctx: ctx, on: db)
@@ -527,15 +567,21 @@ struct CommunityBoardController: RouteCollection {
         guard !comments.isEmpty else { return [] }
         let ids = comments.compactMap { $0.id }
 
-        let likes = try await CommunityPostCommentLike.query(on: db)
-            .filter(\.$comment.$id ~~ ids)
-            .all()
+        // Same shape as decorate(): COUNT per comment + one query for the
+        // viewer's own likes, instead of loading every like row.
         var likeCounts: [UUID: Int] = [:]
-        var mine: Set<UUID> = []
-        for like in likes {
-            likeCounts[like.$comment.id, default: 0] += 1
-            if like.$user.id == ctx.userID { mine.insert(like.$comment.id) }
+        for id in ids {
+            likeCounts[id] = try await CommunityPostCommentLike.query(on: db)
+                .filter(\.$comment.$id == id)
+                .count()
         }
+        let mine = Set(
+            try await CommunityPostCommentLike.query(on: db)
+                .filter(\.$comment.$id ~~ ids)
+                .filter(\.$user.$id == ctx.userID)
+                .all()
+                .map { $0.$comment.id }
+        )
 
         let moderator = canModerate(ctx)
         let roles = try await roleMap(for: comments.map { $0.$author.id }, ctx: ctx, on: db)

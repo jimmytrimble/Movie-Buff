@@ -6,12 +6,18 @@ struct EmailOrDisplayNameAuthenticator: AsyncBasicAuthenticator {
         let identifier = basic.username
         let normalizedEmail = identifier.lowercased()
 
-        let user = try await User.query(on: request.db)
-            .group(.or) { or in
-                or.filter(\.$email == normalizedEmail)
-                or.filter(\.$displayName == identifier)
-            }
+        // Email wins outright: emails are unique, display names aren't, and
+        // display names can't contain "@" (enforced at register/update) — so an
+        // email identifier can only ever mean the email's owner. Fall back to
+        // display name only when no email row matches.
+        var user = try await User.query(on: request.db)
+            .filter(\.$email == normalizedEmail)
             .first()
+        if user == nil {
+            user = try await User.query(on: request.db)
+                .filter(\.$displayName == identifier)
+                .first()
+        }
 
         guard let user, try user.verify(password: basic.password) else {
             return
@@ -55,6 +61,12 @@ struct AuthController: RouteCollection {
     func register(req: Request) async throws -> LoginResponse {
         try RegisterRequest.validate(content: req)
         let body = try req.content.decode(RegisterRequest.self)
+
+        // Display names must never look like an email — "@" is reserved so a
+        // handle can't impersonate someone's sign-in address.
+        guard !body.displayName.contains("@") else {
+            throw Abort(.badRequest, reason: "Display names can't contain \"@\" — pick a handle instead.")
+        }
 
         let normalizedEmail = body.email.lowercased()
         let existing = try await User.query(on: req.db)
@@ -102,7 +114,7 @@ struct AuthController: RouteCollection {
         let token = try user.generateToken()
         try await token.save(on: req.db)
 
-        return LoginResponse(token: token.value, user: try UserDTO(user))
+        return LoginResponse(token: token.value, user: try UserDTO(user, viewerIsSelf: true))
     }
 
     @Sendable
@@ -110,13 +122,13 @@ struct AuthController: RouteCollection {
         let user = try req.auth.require(User.self)
         let token = try user.generateToken()
         try await token.save(on: req.db)
-        return LoginResponse(token: token.value, user: try UserDTO(user))
+        return LoginResponse(token: token.value, user: try UserDTO(user, viewerIsSelf: true))
     }
 
     @Sendable
     func me(req: Request) async throws -> UserDTO {
         let user = try req.auth.require(User.self)
-        return try UserDTO(user)
+        return try UserDTO(user, viewerIsSelf: true)
     }
 
     @Sendable
@@ -152,6 +164,9 @@ struct AuthController: RouteCollection {
             guard (1...50).contains(trimmed.count) else {
                 throw Abort(.badRequest, reason: "Display name must be 1–50 characters")
             }
+            guard !trimmed.contains("@") else {
+                throw Abort(.badRequest, reason: "Display names can't contain \"@\" — pick a handle instead.")
+            }
             user.displayName = trimmed
         }
 
@@ -169,7 +184,7 @@ struct AuthController: RouteCollection {
         }
 
         try await user.save(on: req.db)
-        return try UserDTO(user)
+        return try UserDTO(user, viewerIsSelf: true)
     }
 
     @Sendable

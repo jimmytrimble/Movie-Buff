@@ -364,7 +364,11 @@ struct CommunityController: RouteCollection {
             }
             try await existing.delete(on: req.db)
         } else {
-            try await CommunityProposalVote(communityID: communityID, userID: userID).save(on: req.db)
+            do {
+                try await CommunityProposalVote(communityID: communityID, userID: userID).save(on: req.db)
+            } catch where isConstraintViolation(error) {
+                // Lost a race with a concurrent vote — it's already recorded.
+            }
         }
 
         let votes = try await CommunityProposalVote.query(on: req.db)
@@ -561,9 +565,14 @@ struct CommunityController: RouteCollection {
     /// user can't rejoin; their content is hidden client-side via the global block list.
     @Sendable
     func banMember(req: Request) async throws -> HTTPStatus {
-        let (community, myMembership, _) = try await load(req)
-        guard let mine = myMembership,
-              mine.role == CommunityRole.owner.rawValue || mine.role == CommunityRole.moderator.rawValue else {
+        let (community, myMembership, user) = try await load(req)
+        let isAppAdmin = user.isAdmin == true
+        // The caller's membership must be ACTIVE — a banned ex-moderator keeps
+        // their role string but must have no power here.
+        let isActiveMod = myMembership?.status == CommunityMemberStatus.active.rawValue
+            && (myMembership?.role == CommunityRole.owner.rawValue
+                || myMembership?.role == CommunityRole.moderator.rawValue)
+        guard isActiveMod || isAppAdmin else {
             throw Abort(.forbidden, reason: "Only community moderators can remove members")
         }
         guard let targetUserID = req.parameters.get("userID", as: UUID.self) else {
@@ -574,6 +583,18 @@ struct CommunityController: RouteCollection {
             .filter(\.$user.$id == targetUserID)
             .first() else {
             throw Abort(.notFound)
+        }
+        // Nobody bans the community owner, and only the owner (or an app admin)
+        // can ban a fellow moderator.
+        guard target.role != CommunityRole.owner.rawValue else {
+            throw Abort(.forbidden, reason: "The community owner can't be removed.")
+        }
+        if target.role == CommunityRole.moderator.rawValue {
+            let isOwner = myMembership?.status == CommunityMemberStatus.active.rawValue
+                && myMembership?.role == CommunityRole.owner.rawValue
+            guard isOwner || isAppAdmin else {
+                throw Abort(.forbidden, reason: "Only the community owner can remove a moderator.")
+            }
         }
         let wasActive = target.status == CommunityMemberStatus.active.rawValue
         target.status = CommunityMemberStatus.banned.rawValue

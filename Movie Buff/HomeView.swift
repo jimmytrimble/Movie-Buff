@@ -205,7 +205,7 @@ final class BrowseFeedStore {
             feedLoaded = true
             errorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 
@@ -245,7 +245,7 @@ final class BrowseFeedStore {
         } catch is CancellationError {
             return
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
             feeds[key(for: category)] = Feed(movies: [], currentPage: 1, hasMore: false)
         }
     }
@@ -712,10 +712,10 @@ struct BrowseView: View {
             if case .server(let status, _) = error, status == 404 {
                 if searchScope == .movies { searchResults = [] } else { peopleResults = [] }
             } else {
-                searchError = error.localizedDescription
+                searchError = UserError.friendly(error)
             }
         } catch {
-            searchError = error.localizedDescription
+            searchError = UserError.friendly(error)
         }
     }
 }
@@ -1400,7 +1400,7 @@ struct SavedView: View {
                 watched.insert(movie, at: 0)
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 
@@ -1409,7 +1409,7 @@ struct SavedView: View {
             try await service.unmarkWatched(imdbID: movie.imdbID)
             watched.removeAll { $0.imdbID == movie.imdbID }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 
@@ -1418,7 +1418,7 @@ struct SavedView: View {
             try await service.unsave(imdbID: movie.imdbID)
             movies.removeAll { $0.imdbID == movie.imdbID }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 }

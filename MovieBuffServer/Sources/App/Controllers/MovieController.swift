@@ -572,7 +572,18 @@ struct MovieController: RouteCollection {
             year: body.year,
             posterURL: body.posterURL
         )
-        try await movie.save(on: req.db)
+        do {
+            try await movie.save(on: req.db)
+        } catch where isConstraintViolation(error) {
+            // Lost a race with a concurrent save of the same title — return the winner.
+            if let winner = try await SavedMovie.query(on: req.db)
+                .filter(\.$user.$id == userID)
+                .filter(\.$imdbID == body.imdbID)
+                .first() {
+                return try SavedMovieDTO(winner)
+            }
+            throw error
+        }
         return try SavedMovieDTO(movie)
     }
 
@@ -670,8 +681,18 @@ struct MovieController: RouteCollection {
                 year: item.year,
                 posterURL: item.posterURL
             )
-            try await movie.save(on: req.db)
-            saved.append(try SavedMovieDTO(movie))
+            do {
+                try await movie.save(on: req.db)
+                saved.append(try SavedMovieDTO(movie))
+            } catch where isConstraintViolation(error) {
+                // Duplicate raced in (double-tapped confirm) — reuse the winner.
+                if let winner = try await SavedMovie.query(on: req.db)
+                    .filter(\.$user.$id == userID)
+                    .filter(\.$imdbID == item.imdbID)
+                    .first() {
+                    saved.append(try SavedMovieDTO(winner))
+                }
+            }
         }
         return saved
     }
@@ -724,7 +745,18 @@ struct MovieController: RouteCollection {
             year: body.year,
             posterURL: body.posterURL
         )
-        try await movie.save(on: req.db)
+        do {
+            try await movie.save(on: req.db)
+        } catch where isConstraintViolation(error) {
+            // Lost a race with a concurrent mark of the same title — return the winner.
+            if let winner = try await WatchedMovie.query(on: req.db)
+                .filter(\.$user.$id == userID)
+                .filter(\.$imdbID == body.imdbID)
+                .first() {
+                return try WatchedMovieDTO(winner)
+            }
+            throw error
+        }
         return try WatchedMovieDTO(movie)
     }
 

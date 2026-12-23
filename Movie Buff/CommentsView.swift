@@ -287,7 +287,7 @@ struct CommentsView: View {
         HStack(spacing: 8) {
             Image(systemName: "arrowshape.turn.up.left.fill")
                 .font(.caption).foregroundStyle(Theme.gold)
-            Text("Replying to \(Text(target.author.displayName ?? target.author.email).font(.caption.weight(.semibold)).foregroundStyle(Theme.textPrimary))")
+            Text("Replying to \(Text(target.author.displayLabel).font(.caption.weight(.semibold)).foregroundStyle(Theme.textPrimary))")
                 .font(.caption).foregroundStyle(Theme.textSecondary)
             Spacer()
             Button {
@@ -398,7 +398,7 @@ struct CommentsView: View {
             comments = page.comments
             hasMore = page.hasMore
         } catch {
-            errorMessage = error.localizedDescription
+            Toasts.shared.showError(error)
         }
         // Episode progress is additive — quietly absent on older servers.
         if isSeries, myProgress.season == nil {
@@ -427,7 +427,7 @@ struct CommentsView: View {
             let replies = try await service.replies(imdbID: imdbID, commentID: parent.id)
             expandedReplies[parent.id] = replies
         } catch {
-            errorMessage = error.localizedDescription
+            Toasts.shared.showError(error)
         }
     }
 
@@ -470,7 +470,8 @@ struct CommentsView: View {
             // Author sees their own spoilers unblurred.
             if spoiler { revealedSpoilers.insert(posted.id) }
         } catch {
-            errorMessage = error.localizedDescription
+            // The draft stays in the field so the user can retry.
+            Toasts.shared.showError(error)
         }
     }
 
@@ -488,7 +489,7 @@ struct CommentsView: View {
                 )
             }
         } catch {
-            errorMessage = error.localizedDescription
+            Toasts.shared.showError(error)
         }
     }
 
@@ -512,15 +513,16 @@ struct CommentsView: View {
                 }
             }
         } catch {
-            errorMessage = error.localizedDescription
+            Toasts.shared.showError(error)
         }
     }
 
     private func report(_ comment: CommentDTO, reason: String) async {
         do {
             try await service.report(imdbID: imdbID, commentID: comment.id, reason: reason)
+            Toasts.shared.show("Reported — thanks for the heads up", icon: "flag.fill")
         } catch {
-            errorMessage = error.localizedDescription
+            Toasts.shared.showError(error)
         }
     }
 

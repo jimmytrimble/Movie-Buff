@@ -189,7 +189,10 @@ struct PaywallView: View {
     }
 
     private func trialText(_ plan: PremiumProduct) -> String? {
-        guard let offer = subscriptions.product(for: plan)?.subscription?.introductoryOffer,
+        // Only advertise the trial when StoreKit says THIS user still qualifies —
+        // a lapsed subscriber tapping "Start Free Trial" would be charged at once.
+        guard subscriptions.isEligibleForIntroOffer(plan),
+              let offer = subscriptions.product(for: plan)?.subscription?.introductoryOffer,
               offer.paymentMode == .freeTrial else { return nil }
         let period = offer.period
         let unit: String

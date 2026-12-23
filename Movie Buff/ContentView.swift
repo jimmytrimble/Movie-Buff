@@ -92,6 +92,10 @@ struct ContentView: View {
                                 .foregroundStyle(Theme.accent)
                         }
                     }
+                    // This sheet's own stack: person filmography links by value.
+                    .navigationDestination(for: MovieSummary.self) { movie in
+                        MovieDetailView(imdbID: movie.imdbID)
+                    }
             }
             .preferredColorScheme(themeScheme)
             .environment(auth)
@@ -104,6 +108,11 @@ struct ContentView: View {
                             Button("Close") { push.clearPending() }
                                 .foregroundStyle(Theme.accent)
                         }
+                    }
+                    // Premiere rows and deeper screens in this sheet's stack
+                    // (movie detail → person filmography) link by MovieSummary.
+                    .navigationDestination(for: MovieSummary.self) { movie in
+                        MovieDetailView(imdbID: movie.imdbID)
                     }
             }
             .preferredColorScheme(themeScheme)

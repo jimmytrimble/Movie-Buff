@@ -93,10 +93,14 @@ struct CachedAsyncImage<Content: View>: View {
     private let content: (AsyncImagePhase) -> Content
 
     @State private var phase: AsyncImagePhase
+    /// The url the current `phase` was produced for, so a url change at the same
+    /// view identity resets the phase instead of keeping the previous image.
+    @State private var phaseURL: URL?
 
     init(url: URL?, @ViewBuilder content: @escaping (AsyncImagePhase) -> Content) {
         self.url = url
         self.content = content
+        _phaseURL = State(initialValue: url)
         // Synchronous fast path: already-decoded images render on first layout,
         // so cached grids never flash their placeholders.
         if let url {
@@ -118,6 +122,17 @@ struct CachedAsyncImage<Content: View>: View {
     }
 
     private func load() async {
+        // The url changed under the same view identity: the current phase shows
+        // the OLD url's image, so drop it right away (placeholder, or the new
+        // url's cached image) rather than letting the stale poster linger.
+        if phaseURL != url {
+            phaseURL = url
+            if let url, let hit = ImageCache.decoded.object(forKey: url as NSURL) {
+                phase = .success(makeImage(hit))
+            } else {
+                phase = (url == nil) ? .failure(URLError(.badURL)) : .empty
+            }
+        }
         guard let url else {
             if case .failure = phase {} else { phase = .failure(URLError(.badURL)) }
             return
@@ -128,16 +143,19 @@ struct CachedAsyncImage<Content: View>: View {
         }
         do {
             let (data, _) = try await ImageCache.session.data(from: url)
+            guard !Task.isCancelled else { return }
             guard let decoded = PlatformImage(data: data) else {
                 phase = .failure(URLError(.cannotDecodeContentData))
                 return
             }
             ImageCache.decoded.setObject(decoded, forKey: url as NSURL)
-            // Don't clobber a shown image with the same one (avoids a flicker frame).
+            // Anti-flicker applies only to a same-url refresh: the phase was reset
+            // above whenever the url changed, so a fresh url's image always lands.
             if case .success = phase {} else {
                 phase = .success(makeImage(decoded))
             }
         } catch {
+            guard !Task.isCancelled else { return }
             if case .success = phase {} else {
                 phase = .failure(error)
             }

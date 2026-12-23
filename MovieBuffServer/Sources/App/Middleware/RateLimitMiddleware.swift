@@ -10,9 +10,16 @@ actor RateLimitStore {
     static let shared = RateLimitStore()
 
     private var hits: [String: [Date]] = [:]
+    private var lastPrunedAt = Date()
+    /// Sweep stale keys at most this often, so the dictionary can't grow without
+    /// bound when clients rotate addresses.
+    private let pruneInterval: TimeInterval = 300
+    /// Entries older than this are dead for every window we use (our longest is 60s).
+    private let maxEntryAge: TimeInterval = 600
 
     /// Records a hit and returns whether it's allowed under `limit` per `window`.
     func allow(key: String, limit: Int, window: TimeInterval, now: Date = Date()) -> Bool {
+        pruneIfDue(now: now)
         let recent = (hits[key] ?? []).filter { now.timeIntervalSince($0) < window }
         guard recent.count < limit else {
             hits[key] = recent
@@ -20,6 +27,16 @@ actor RateLimitStore {
         }
         hits[key] = recent + [now]
         return true
+    }
+
+    /// Drops keys whose newest hit is older than `maxEntryAge`.
+    private func pruneIfDue(now: Date) {
+        guard now.timeIntervalSince(lastPrunedAt) >= pruneInterval else { return }
+        lastPrunedAt = now
+        hits = hits.filter { _, dates in
+            guard let newest = dates.max() else { return false }
+            return now.timeIntervalSince(newest) < maxEntryAge
+        }
     }
 }
 
@@ -43,12 +60,16 @@ struct RateLimitMiddleware: AsyncMiddleware {
         return try await next.respond(to: request)
     }
 
-    /// Render terminates TLS at a proxy, so the real client IP is in
-    /// `X-Forwarded-For` (first entry). Fall back to the socket peer address.
+    /// Render terminates TLS at a proxy and APPENDS the real client IP to
+    /// `X-Forwarded-For`. Earlier entries are whatever the client claims — fully
+    /// spoofable — so keying on the first entry would let an attacker reset their
+    /// budget on every request. Use the LAST entry (the proxy-appended one),
+    /// falling back to the socket peer address.
     private static func clientIP(_ request: Request) -> String {
         if let forwarded = request.headers.first(name: "X-Forwarded-For"),
-           let first = forwarded.split(separator: ",").first {
-            return first.trimmingCharacters(in: .whitespaces)
+           let last = forwarded.split(separator: ",").last {
+            let trimmed = last.trimmingCharacters(in: .whitespaces)
+            if !trimmed.isEmpty { return trimmed }
         }
         return request.remoteAddress?.ipAddress ?? "unknown"
     }

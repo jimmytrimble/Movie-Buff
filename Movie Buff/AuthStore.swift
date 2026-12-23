@@ -71,6 +71,9 @@ final class AuthStore {
     private let authService: AuthService
     private let tokenKey = "auth_token"
     private let guestKey = "auth_guest_mode"
+    /// Last successfully fetched `User`, persisted so an offline launch can
+    /// restore the session without a network round-trip.
+    private static let cachedUserKey = "auth_cached_user"
 
     var isAuthenticated: Bool { token != nil || isGuest }
     var isSignedIn: Bool { token != nil }
@@ -86,18 +89,58 @@ final class AuthStore {
             self.token = saved
             await APIClient.shared.setAuthToken(saved)
             do {
-                self.user = try await authService.me()
+                let fetched = try await authService.me()
+                self.user = fetched
+                Self.cacheUser(fetched)
                 #if os(iOS)
                 await PushCoordinator.shared.handleLogin()
                 #endif
             } catch {
-                await signOutLocal()
+                // Only an explicit rejection of the token ends the session.
+                // Transient failures (offline, server cold start, 5xx) keep the
+                // user signed in with the last known profile.
+                if Self.isAuthRejection(error) {
+                    await signOutLocal()
+                } else if let cached = Self.cachedUser() {
+                    self.user = cached
+                    #if os(iOS)
+                    await PushCoordinator.shared.handleLogin()
+                    #endif
+                } else {
+                    // No cached profile to show: fall back to the signed-out UI
+                    // for this launch, but keep the keychain token so the next
+                    // launch (with connectivity) restores the session.
+                    self.token = nil
+                    await APIClient.shared.setAuthToken(nil)
+                }
             }
             return
         }
         if KeychainHelper.read(key: guestKey) != nil {
             self.isGuest = true
         }
+    }
+
+    /// True when the server explicitly rejected our credentials (401/403) —
+    /// the only failures that should destroy the stored session.
+    private static func isAuthRejection(_ error: Error) -> Bool {
+        if let api = error as? APIError, case .server(let status, _) = api {
+            return status == 401 || status == 403
+        }
+        return false
+    }
+
+    private static func cacheUser(_ user: User?) {
+        if let user, let data = try? JSONEncoder().encode(user) {
+            UserDefaults.standard.set(data, forKey: cachedUserKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: cachedUserKey)
+        }
+    }
+
+    private static func cachedUser() -> User? {
+        guard let data = UserDefaults.standard.data(forKey: cachedUserKey) else { return nil }
+        return try? JSONDecoder().decode(User.self, from: data)
     }
 
     func continueAsGuest() {
@@ -151,7 +194,9 @@ final class AuthStore {
     func refreshUser() async {
         guard token != nil else { return }
         do {
-            self.user = try await authService.me()
+            let fetched = try await authService.me()
+            self.user = fetched
+            Self.cacheUser(fetched)
         } catch {
             // Silent — we'll just keep the last known state.
         }
@@ -171,6 +216,7 @@ final class AuthStore {
         )
         let updated = try await authService.updateProfile(request)
         self.user = updated
+        Self.cacheUser(updated)
     }
 
     func forgotPassword(email: String) async throws {
@@ -184,6 +230,7 @@ final class AuthStore {
     private func apply(_ response: AuthResponse) async {
         self.token = response.token
         self.user = response.user
+        Self.cacheUser(response.user)
         self.isGuest = false
         KeychainHelper.delete(key: guestKey)
         KeychainHelper.save(response.token, for: tokenKey)
@@ -201,6 +248,7 @@ final class AuthStore {
         self.token = nil
         self.user = nil
         self.isGuest = false
+        Self.cacheUser(nil)
         KeychainHelper.delete(key: tokenKey)
         KeychainHelper.delete(key: guestKey)
         await APIClient.shared.setAuthToken(nil)

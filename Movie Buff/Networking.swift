@@ -92,7 +92,14 @@ actor APIClient {
         ) else {
             throw APIError.invalidURL
         }
-        if !query.isEmpty { components.queryItems = query }
+        if !query.isEmpty {
+            components.queryItems = query
+            // URLComponents leaves "+" unescaped in query values, and Vapor decodes
+            // a literal "+" as a space — so a search for "Paramount+" would reach
+            // the server as "Paramount ". Percent-encode it explicitly.
+            components.percentEncodedQuery = components.percentEncodedQuery?
+                .replacingOccurrences(of: "+", with: "%2B")
+        }
         guard let url = components.url else { throw APIError.invalidURL }
 
         var request = URLRequest(url: url)
@@ -368,7 +375,16 @@ struct FriendService {
         try await client.request(
             path: "/friends/requests",
             method: "POST",
-            body: FriendRequestBody(email: email),
+            body: FriendRequestBody(email: email, userID: nil),
+            authorized: true
+        )
+    }
+
+    func sendRequest(userID: UUID) async throws -> FriendDTO {
+        try await client.request(
+            path: "/friends/requests",
+            method: "POST",
+            body: FriendRequestBody(email: nil, userID: userID),
             authorized: true
         )
     }

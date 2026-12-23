@@ -31,6 +31,9 @@ final class SubscriptionStore {
     private(set) var products: [Product] = []
     private(set) var isPurchasing = false
     private(set) var errorMessage: String?
+    /// Intro-offer (free trial) eligibility per product id. Absent until loaded;
+    /// the paywall only advertises a trial when this says the user qualifies.
+    private(set) var introEligibility: [String: Bool] = [:]
 
     private let service = SubscriptionService()
     private var updatesTask: Task<Void, Never>?
@@ -59,13 +62,25 @@ final class SubscriptionStore {
             let ids = PremiumProduct.allCases.map(\.rawValue)
             let fetched = try await Product.products(for: ids)
             self.products = fetched.sorted { $0.price < $1.price }
+            // A lapsed subscriber has already used the trial — check eligibility
+            // so the paywall never promises a free trial it can't deliver.
+            for product in fetched {
+                guard let subscription = product.subscription else { continue }
+                introEligibility[product.id] = await subscription.isEligibleForIntroOffer
+            }
         } catch {
-            errorMessage = "Couldn't load subscription options: \(error.localizedDescription)"
+            errorMessage = "We couldn't load the subscription options. Please check your connection and try again."
         }
     }
 
     func product(for kind: PremiumProduct) -> Product? {
         products.first(where: { $0.id == kind.rawValue })
+    }
+
+    /// True only when StoreKit confirmed this user still qualifies for the
+    /// product's introductory (free-trial) offer.
+    func isEligibleForIntroOffer(_ kind: PremiumProduct) -> Bool {
+        introEligibility[kind.rawValue] == true
     }
 
     // MARK: - Purchase
@@ -91,11 +106,16 @@ final class SubscriptionStore {
                 case .verified(let transaction):
                     // Send the *signed* JWS (not the decoded jsonRepresentation) so the
                     // server can validate it against Apple.
-                    await sync(jws: verification.jwsRepresentation, productID: transaction.productID)
+                    let synced = await sync(jws: verification.jwsRepresentation, productID: transaction.productID)
+                    // Always finish the transaction — if the server sync failed,
+                    // the updates listener / next launch re-syncs the entitlement.
                     await transaction.finish()
-                    return true
-                case .unverified(_, let error):
-                    errorMessage = "Purchase couldn't be verified: \(error.localizedDescription)"
+                    if !synced {
+                        errorMessage = "Purchase complete — we're activating Premium. Try again in a moment."
+                    }
+                    return synced
+                case .unverified:
+                    errorMessage = "We couldn't verify that purchase with the App Store. Please try again."
                     return false
                 }
             case .userCancelled:
@@ -107,7 +127,7 @@ final class SubscriptionStore {
                 return false
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = "Something went wrong with the purchase. Please try again."
             return false
         }
     }
@@ -118,7 +138,7 @@ final class SubscriptionStore {
         do {
             try await AppStore.sync()
         } catch {
-            errorMessage = "Couldn't restore purchases: \(error.localizedDescription)"
+            errorMessage = "We couldn't restore purchases. Please try again."
         }
     }
 
@@ -130,14 +150,17 @@ final class SubscriptionStore {
     /// (the decoded payload) — the server validates and parses the JWS form.
     /// Failures are surfaced but don't crash the flow — on next launch we can retry
     /// with the current entitlement.
-    private func sync(jws: String, productID: String) async {
+    @discardableResult
+    private func sync(jws: String, productID: String) async -> Bool {
         do {
             _ = try await service.verifyApple(
                 signedTransaction: jws,
                 productID: productID
             )
+            return true
         } catch {
-            errorMessage = "Server couldn't verify subscription: \(error.localizedDescription)"
+            errorMessage = "Purchase complete — we're activating Premium. Try again in a moment."
+            return false
         }
     }
 

@@ -123,10 +123,13 @@ struct MessagesView: View {
             .navigationDestination(for: UserDTO.self) { user in
                 ChatView(otherUser: user)
             }
+            // Single MovieSummary registration for this stack, so shared-movie
+            // bubbles inside a chat (and posters on pushed profiles) navigate.
+            .navigationDestination(for: MovieSummary.self) { movie in
+                MovieDetailView(imdbID: movie.imdbID)
+            }
             .sheet(isPresented: $showingNew) {
-                NewMessageSheet { user in
-                    showingNew = false
-                }
+                NewMessageSheet()
             }
             .task {
                 if auth.isPremium {
@@ -290,10 +293,10 @@ private struct ConversationRow: View {
     }
 }
 
-/// Pick a friend to start/continue a conversation with.
+/// Pick a friend to start/continue a conversation with. The chat opens inside
+/// this sheet's own stack (via `navUser`); dismissing the sheet returns to the
+/// conversation list, which refreshes on its own.
 private struct NewMessageSheet: View {
-    let onPick: (UserDTO) -> Void
-
     @Environment(\.dismiss) private var dismiss
     @State private var friends: [FriendDTO] = []
     @State private var navUser: UserDTO?
@@ -315,7 +318,12 @@ private struct NewMessageSheet: View {
                     ScrollView {
                         LazyVStack(spacing: 10) {
                             ForEach(accepted) { friend in
-                                NavigationLink(value: friend.user) {
+                                // Push via the item-based destination below — this
+                                // sheet's stack has no `for: UserDTO` registration,
+                                // so a value link here would silently do nothing.
+                                Button {
+                                    navUser = friend.user
+                                } label: {
                                     HStack(spacing: 12) {
                                         RingedAvatar(imageData: friend.user.avatarImageData,
                                                      label: friend.displayLabel, size: 42)
@@ -350,6 +358,10 @@ private struct NewMessageSheet: View {
             }
             .navigationDestination(item: $navUser) { user in
                 ChatView(otherUser: user)
+            }
+            // Shared-movie bubbles in the chat pushed above link by MovieSummary.
+            .navigationDestination(for: MovieSummary.self) { movie in
+                MovieDetailView(imdbID: movie.imdbID)
             }
             .task { friends = (try? await service.list()) ?? [] }
         }

@@ -6,6 +6,20 @@ import SwiftUI
 // premiere nights, open watch parties, live audio rooms. Split out of
 // TheatersView.swift to keep the discover tab readable.
 
+// MARK: - Routes
+
+/// Unique value-routes for screens pushed from a community's home. Closure-based
+/// NavigationLinks must never mix with value-based navigation in one stack
+/// (iOS 26 corrupts pushes), so these wrap the community in dedicated types,
+/// each registered exactly once on whichever stack hosts this screen.
+struct CommunityChatRoute: Hashable {
+    let community: CommunityDTO
+}
+
+struct CommunityBoardRoute: Hashable {
+    let community: CommunityDTO
+}
+
 // MARK: - Detail
 
 struct CommunityDetailView: View {
@@ -147,6 +161,14 @@ struct CommunityDetailView: View {
             if let uid = auth.user?.id {
                 WatchPartyRootView(party: party, currentUserID: uid)
             }
+        }
+        // Chat/board destinations: unique route types, registered once here (this
+        // screen appears exactly once per stack — Theaters tab or deep-link sheet).
+        .navigationDestination(for: CommunityChatRoute.self) { route in
+            CommunityChatView(community: route.community)
+        }
+        .navigationDestination(for: CommunityBoardRoute.self) { route in
+            CommunityBoardView(community: route.community)
         }
         .sheet(isPresented: $showingPlanEvent) {
             PlanPremiereSheet { title, imdbID, poster, startsAt in
@@ -456,9 +478,7 @@ struct CommunityDetailView: View {
 
     /// Prominent doorway into the live chat — the community's main hangout.
     private var chatSection: some View {
-        NavigationLink {
-            CommunityChatView(community: current)
-        } label: {
+        NavigationLink(value: CommunityChatRoute(community: current)) {
             HStack(spacing: 12) {
                 ZStack {
                     Circle().fill(Theme.accentGradient).frame(width: 44, height: 44)
@@ -491,9 +511,7 @@ struct CommunityDetailView: View {
 
     /// Doorway into the community board (forum) — posts, likes, and comments.
     private var boardSection: some View {
-        NavigationLink {
-            CommunityBoardView(community: current)
-        } label: {
+        NavigationLink(value: CommunityBoardRoute(community: current)) {
             HStack(spacing: 12) {
                 ZStack {
                     Circle().fill(Theme.gold.opacity(0.14)).frame(width: 44, height: 44)

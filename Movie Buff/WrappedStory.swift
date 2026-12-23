@@ -252,6 +252,10 @@ private struct WrappedPageView: View {
     /// Staged reveal flags, flipped on appear with springs.
     @State private var revealed = false
     @State private var counted = 0
+    #if canImport(UIKit)
+    /// The finale's 3×-scale share card, rendered once on appear (not per tick).
+    @State private var shareImage: UIImage?
+    #endif
 
     var body: some View {
         VStack {
@@ -455,20 +459,19 @@ private struct WrappedPageView: View {
         }
         .opacity(revealed ? 1 : 0)
         .padding(.bottom, 18)
+        #if canImport(UIKit)
+        // Render the share image once (and again as late posters arrive) —
+        // doing it in a computed property re-rendered the full card at 3× scale
+        // on every 50 ms tick of the story's progress timer.
+        .onAppear { shareImage = renderShareImage() }
+        .onChange(of: loader.images.count) { _, _ in shareImage = renderShareImage() }
+        #endif
     }
 
     @MainActor
     private var shareLink: some View {
-        let renderer = ImageRenderer(
-            content: WrappedShareCard(wrapped: wrapped, displayName: displayName,
-                                      posterImages: loader.images)
-                .frame(width: 360)
-                .padding(12)
-                .background(Color(red: 0.03, green: 0.02, blue: 0.01))
-        )
-        renderer.scale = 3
         #if canImport(UIKit)
-        if let image = renderer.uiImage {
+        if let image = shareImage {
             return AnyView(ShareLink(
                 item: Image(uiImage: image),
                 preview: SharePreview("My \(String(wrapped.year)) in movies", image: Image(uiImage: image))
@@ -484,6 +487,21 @@ private struct WrappedPageView: View {
         #endif
         return AnyView(EmptyView())
     }
+
+    #if canImport(UIKit)
+    @MainActor
+    private func renderShareImage() -> UIImage? {
+        let renderer = ImageRenderer(
+            content: WrappedShareCard(wrapped: wrapped, displayName: displayName,
+                                      posterImages: loader.images)
+                .frame(width: 360)
+                .padding(12)
+                .background(Color(red: 0.03, green: 0.02, blue: 0.01))
+        )
+        renderer.scale = 3
+        return renderer.uiImage
+    }
+    #endif
 }
 
 // MARK: - Shared poster helpers

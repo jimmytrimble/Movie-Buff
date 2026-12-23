@@ -1,7 +1,11 @@
 import Vapor
 
 struct FriendRequestBody: Content {
-    let email: String
+    /// Email or display name typed by the user. Optional now that search
+    /// results no longer expose emails — selection flows send `userID`.
+    let email: String?
+    /// Direct target from a search result or profile.
+    let userID: UUID?
 }
 
 struct FriendDTO: Content {

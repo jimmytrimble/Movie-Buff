@@ -3,6 +3,13 @@ import Fluent
 import AppStoreServerLibrary
 
 struct SubscriptionController: RouteCollection {
+    /// The only subscription products this app sells. A verified transaction for
+    /// any other product must never grant premium here.
+    static let knownProductIDs: Set<String> = [
+        "com.moviebuff.subscription.monthly",
+        "com.moviebuff.subscription.annual",
+    ]
+
     func boot(routes: any RoutesBuilder) throws {
         let protected = routes
             .grouped(UserToken.authenticator(), User.guardMiddleware())
@@ -27,12 +34,33 @@ struct SubscriptionController: RouteCollection {
         let iap = try AppleIAPService.make(req)
         let transaction = try await iap.verifyTransaction(body.signedTransaction)
 
+        // Only this app's subscription products count.
+        let productID = transaction.productId ?? body.productID
+        guard Self.knownProductIDs.contains(productID) else {
+            req.logger.warning("Subscription verify rejected: unknown product \(productID)")
+            throw Abort(.badRequest, reason: "That purchase doesn't match a Movie Buff subscription.")
+        }
+
+        // A purchase belongs to exactly one account: if another user already
+        // registered this originalTransactionId, don't let a second account
+        // replay the same receipt for free premium.
+        if let originalID = transaction.originalTransactionId {
+            let userID = try user.requireID()
+            let alreadyClaimed = try await User.query(on: req.db)
+                .filter(\.$subscriptionOriginalID == originalID)
+                .filter(\.$id != userID)
+                .first()
+            if alreadyClaimed != nil {
+                throw Abort(.conflict, reason: "This subscription is already linked to another Movie Buff account.")
+            }
+        }
+
         try applyTransaction(transaction, fallbackProductID: body.productID, to: user, strict: true)
         try await user.save(on: req.db)
 
         let userID = try user.requireID()
         req.logger.info("Subscription verified for user=\(userID) expires=\(user.subscriptionExpiresAt.map(String.init(describing:)) ?? "nil") product=\(user.subscriptionProductID ?? "?")")
-        return try UserDTO(user)
+        return try UserDTO(user, viewerIsSelf: true)
     }
 
     /// App Store Server Notifications V2. Keeps subscription state fresh for events
@@ -53,24 +81,31 @@ struct SubscriptionController: RouteCollection {
 
         let transaction = try await iap.verifyTransaction(signedTransactionInfo)
 
-        guard let originalID = transaction.originalTransactionId,
-              let user = try await User.query(on: req.db)
-                  .filter(\.$subscriptionOriginalID == originalID)
-                  .first()
-        else {
+        guard let originalID = transaction.originalTransactionId else {
+            req.logger.warning("App Store notification \(payload.rawNotificationType ?? "?") carried no originalTransactionId")
+            return .ok
+        }
+        // Update EVERY user carrying this original id. Historically a receipt could
+        // be verified onto more than one account; fanning out here means a refund
+        // or expiry can't leave a stale clone premium.
+        let users = try await User.query(on: req.db)
+            .filter(\.$subscriptionOriginalID == originalID)
+            .all()
+        guard !users.isEmpty else {
             // No matching user yet (e.g. purchase not yet synced by the app). Ack so
             // Apple doesn't retry indefinitely; the client's own verify call will catch up.
-            req.logger.warning("App Store notification \(payload.rawNotificationType ?? "?") — no user for originalTransactionId=\(transaction.originalTransactionId ?? "nil")")
+            req.logger.warning("App Store notification \(payload.rawNotificationType ?? "?") — no user for originalTransactionId=\(originalID)")
             return .ok
         }
 
-        // Non-strict: webhook must always return 200, even for transactions without an
-        // expiry, so Apple doesn't keep retrying.
-        try applyTransaction(transaction, fallbackProductID: user.subscriptionProductID, to: user, strict: false, notificationType: type)
-        try await user.save(on: req.db)
-
-        let userID = try user.requireID()
-        req.logger.info("Subscription updated from notification for user=\(userID) type=\(payload.rawNotificationType ?? "?") expires=\(user.subscriptionExpiresAt.map(String.init(describing:)) ?? "nil")")
+        for user in users {
+            // Non-strict: webhook must always return 200, even for transactions without an
+            // expiry, so Apple doesn't keep retrying.
+            try applyTransaction(transaction, fallbackProductID: user.subscriptionProductID, to: user, strict: false, notificationType: type)
+            try await user.save(on: req.db)
+            let userID = try user.requireID()
+            req.logger.info("Subscription updated from notification for user=\(userID) type=\(payload.rawNotificationType ?? "?") expires=\(user.subscriptionExpiresAt.map(String.init(describing:)) ?? "nil")")
+        }
         return .ok
     }
 

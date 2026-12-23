@@ -10,16 +10,29 @@ import UIKit
 
 // MARK: - Router (lobby vs swipe)
 
+/// Value-route for the matched movie's detail screen. A closure-based
+/// NavigationLink would mix with the value-based stacks that host party
+/// sessions, which corrupts navigation on iOS 26 — so the push goes through
+/// this unique type, registered once below on the session's root.
+struct PartyMovieRoute: Hashable {
+    let imdbID: String
+}
+
 /// Decides whether to show the readiness lobby or the swipe deck for a party.
 struct WatchPartyRootView: View {
     let party: WatchPartyDTO
     let currentUserID: UUID
 
     var body: some View {
-        if party.statusEnum == .lobby {
-            WatchPartyLobbyView(party: party, currentUserID: currentUserID)
-        } else {
-            WatchPartySwipeView(party: party, currentUserID: currentUserID)
+        Group {
+            if party.statusEnum == .lobby {
+                WatchPartyLobbyView(party: party, currentUserID: currentUserID)
+            } else {
+                WatchPartySwipeView(party: party, currentUserID: currentUserID)
+            }
+        }
+        .navigationDestination(for: PartyMovieRoute.self) { route in
+            MovieDetailView(imdbID: route.imdbID)
         }
     }
 }
@@ -93,7 +106,7 @@ struct WatchPartyInvitePeopleSheet: View {
             onUpdated(updated)
             dismiss()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 }
@@ -289,14 +302,14 @@ struct WatchPartyLobbyView: View {
         isBusy = true; errorMessage = nil
         defer { isBusy = false }
         do { party = try await service.markReady(party.id) }
-        catch { errorMessage = error.localizedDescription }
+        catch { errorMessage = UserError.friendly(error) }
     }
 
     private func hostStart() async {
         isBusy = true; errorMessage = nil
         defer { isBusy = false }
         do { party = try await service.hostStart(party.id) }
-        catch { errorMessage = error.localizedDescription }
+        catch { errorMessage = UserError.friendly(error) }
     }
 
     private func leave() async {
@@ -307,7 +320,7 @@ struct WatchPartyLobbyView: View {
             await notifications.refreshWatchParties()
             dismiss()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 
@@ -540,6 +553,7 @@ struct WatchPartySwipeView: View {
                 if !isVoting { dragOffset = value.translation }
             }
             .onEnded { value in
+                guard !isVoting else { return }
                 let threshold: CGFloat = 100
                 if value.translation.width > threshold {
                     swipeAway(right: true)
@@ -594,9 +608,7 @@ struct WatchPartySwipeView: View {
 
             Text(movie.title).font(.title3.bold()).foregroundStyle(Theme.textPrimary).multilineTextAlignment(.center)
 
-            NavigationLink {
-                MovieDetailView(imdbID: movie.imdbID)
-            } label: {
+            NavigationLink(value: PartyMovieRoute(imdbID: movie.imdbID)) {
                 Text("Watch This")
                     .font(.headline)
                     .frame(maxWidth: .infinity)
@@ -655,7 +667,10 @@ struct WatchPartySwipeView: View {
     // MARK: Actions
 
     private func swipeAway(right: Bool) {
-        guard currentIndex < party.deck.count else { return }
+        // One vote at a time: a second swipe before the round-trip returns would
+        // double-vote this card (falsely triggering a "match") and then advance
+        // the index twice, silently skipping the next movie.
+        guard !isVoting, currentIndex < party.deck.count else { return }
         isVoting = true
         let movie = party.deck[currentIndex]
         #if os(iOS)
@@ -674,13 +689,16 @@ struct WatchPartySwipeView: View {
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                 }
                 #endif
+                // Advance only once the vote landed, so a failed request never
+                // drops this movie's vote.
+                currentIndex += 1
+                dragOffset = .zero
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = UserError.friendly(error)
+                withAnimation(.spring) { dragOffset = .zero }
             }
-            currentIndex += 1
             isFlipped = false
             backDetail = nil
-            dragOffset = .zero
         }
     }
 
@@ -688,7 +706,7 @@ struct WatchPartySwipeView: View {
         do {
             party = try await service.continueSwiping(party.id)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 

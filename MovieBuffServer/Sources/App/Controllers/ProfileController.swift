@@ -89,7 +89,7 @@ struct ProfileController: RouteCollection {
         user.avatarData = data
         user.avatarContentType = "image/jpeg"
         try await user.save(on: req.db)
-        return try UserDTO(user)
+        return try UserDTO(user, viewerIsSelf: true)
     }
 
     @Sendable
@@ -98,7 +98,7 @@ struct ProfileController: RouteCollection {
         user.avatarData = nil
         user.avatarContentType = nil
         try await user.save(on: req.db)
-        return try UserDTO(user)
+        return try UserDTO(user, viewerIsSelf: true)
     }
 
     // MARK: - Discovery
@@ -194,7 +194,7 @@ struct ProfileController: RouteCollection {
             .all() : []
 
         return ProfileDTO(
-            user: try UserDTO(owner),
+            user: try UserDTO(owner, viewerIsSelf: isSelf),
             isSelf: ownerID == viewerID,
             isFriend: isFriend,
             savedCount: saved.count,

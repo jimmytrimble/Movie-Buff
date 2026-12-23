@@ -243,7 +243,9 @@ struct WatchPartyController: RouteCollection {
             throw Abort(.badRequest, reason: "A watch party can have up to \(Self.maxPartySize) people")
         }
 
-        // Make sure the invited users exist and aren't blocked either way.
+        // Make sure the invited users exist, aren't blocked either way, and are
+        // accepted friends — invites by raw user ID would otherwise let anyone
+        // spam push notifications at strangers.
         let inviteeUsers = try await User.query(on: req.db).filter(\.$id ~~ inviteeIDs).all()
         guard inviteeUsers.count == inviteeIDs.count else {
             throw Abort(.badRequest, reason: "One of the invited users no longer exists")
@@ -251,6 +253,9 @@ struct WatchPartyController: RouteCollection {
         for id in inviteeIDs {
             if try await SafetyController.isBlockedBetween(userID, id, on: req.db) {
                 throw Abort(.forbidden, reason: "You can't start a watch party with one of these users")
+            }
+            guard try await FriendController.acceptedFriendshipExists(userID, id, on: req.db) else {
+                throw Abort(.forbidden, reason: "You can only invite friends to a watch party.")
             }
         }
 
@@ -390,6 +395,9 @@ struct WatchPartyController: RouteCollection {
         for id in newIDs {
             if try await SafetyController.isBlockedBetween(userID, id, on: req.db) {
                 throw Abort(.forbidden, reason: "You can't invite one of these users")
+            }
+            guard try await FriendController.acceptedFriendshipExists(userID, id, on: req.db) else {
+                throw Abort(.forbidden, reason: "You can only invite friends to a watch party.")
             }
         }
         for id in newIDs {

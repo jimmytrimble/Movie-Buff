@@ -558,7 +558,7 @@ struct FriendsView: View {
         } catch is CancellationError {
             return
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 
@@ -566,13 +566,13 @@ struct FriendsView: View {
         errorMessage = nil
         infoMessage = nil
         do {
-            _ = try await service.sendRequest(email: user.email)
+            _ = try await service.sendRequest(userID: user.id)
             Haptics.success()
-            infoMessage = "Request sent to \(user.displayName ?? user.email)."
+            infoMessage = "Request sent to \(user.displayLabel)."
             searchResults.removeAll { $0.id == user.id }
             await notifications.refreshFriends()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 
@@ -583,7 +583,7 @@ struct FriendsView: View {
             Haptics.success()
             await notifications.refreshFriends()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 
@@ -593,7 +593,7 @@ struct FriendsView: View {
             try await service.removeOrDecline(friendshipID: friend.friendshipID)
             await notifications.refreshFriends()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 
@@ -686,10 +686,7 @@ private struct UserSearchRow: View {
     let onAdd: () async -> Void
     @State private var isAdding = false
 
-    private var displayLabel: String {
-        if let name = user.displayName, !name.isEmpty { return name }
-        return user.email
-    }
+    private var displayLabel: String { user.displayLabel }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -1010,7 +1007,7 @@ struct FriendMoviesView: View {
         do {
             movies = try await service.friendMovies(userID: friend.user.id)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 }
@@ -1104,6 +1101,11 @@ struct NotificationsInboxView: View {
                 if let uid = auth.user?.id {
                     WatchPartyRootView(party: party, currentUserID: uid)
                 }
+            }
+            // Single MovieSummary registration for this sheet's stack — deeper
+            // screens (movie detail → person filmography) link by value.
+            .navigationDestination(for: MovieSummary.self) { movie in
+                MovieDetailView(imdbID: movie.imdbID)
             }
             .sheet(item: $reviewTarget) { target in
                 ProposalReviewSheet(target: target) { notificationID in
@@ -1210,7 +1212,7 @@ struct NotificationsInboxView: View {
             }
             await notifications.refreshFriends()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 }
@@ -1401,10 +1403,7 @@ private struct ProposalReviewSheet: View {
 private struct ShareRow: View {
     let share: SharedMovieDTO
 
-    private var fromLabel: String {
-        if let name = share.fromUser.displayName, !name.isEmpty { return name }
-        return share.fromUser.email
-    }
+    private var fromLabel: String { share.fromUser.displayLabel }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -1572,7 +1571,7 @@ struct ShareMovieSheet: View {
         do {
             friends = try await service.list()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 
@@ -1596,7 +1595,7 @@ struct ShareMovieSheet: View {
             try? await Task.sleep(nanoseconds: 900_000_000)
             dismiss()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 }

@@ -42,7 +42,7 @@ struct PublicProfileView: View {
 
     /// Block/report target — works even before the full profile loads.
     private var safetyTarget: UserDTO {
-        profile?.user ?? UserDTO(id: userID, email: "", displayName: preloadedName,
+        profile?.user ?? UserDTO(id: userID, email: nil, displayName: preloadedName,
                                  name: nil, bio: nil, isPublic: nil, avatarBase64: nil)
     }
     private var isViewingSelf: Bool { profile?.isSelf == true }
@@ -107,9 +107,9 @@ struct PublicProfileView: View {
         }
         .userSafetyActions(user: safetyTarget, showingBlock: $showingBlock,
                            showingReport: $showingReport, onBlocked: { dismiss() })
-        .navigationDestination(for: MovieSummary.self) { movie in
-            MovieDetailView(imdbID: movie.imdbID)
-        }
+        // NOTE: no navigationDestination(for: MovieSummary.self) here — every stack
+        // that pushes this profile registers it once at the root; a second
+        // registration at this depth corrupts navigation on iOS 26.
         .navigationDestination(item: $chatTarget) { route in
             ChatView(otherUser: route.user)
         }
@@ -263,7 +263,7 @@ struct PublicProfileView: View {
         do {
             profile = try await profileService.profile(userID: userID)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
         // Taste match is additive — quietly absent on older servers or thin data.
         if profile?.isSelf != true {
@@ -273,10 +273,10 @@ struct PublicProfileView: View {
 
     private func sendRequest(_ user: UserDTO) async {
         do {
-            _ = try await friendService.sendRequest(email: user.email)
+            _ = try await friendService.sendRequest(userID: user.id)
             requestSent = true
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 }

@@ -277,7 +277,8 @@ nonisolated struct SaveMovieRequest: Codable {
 
 nonisolated struct UserDTO: Codable, Identifiable, Hashable {
     let id: UUID
-    let email: String
+    /// Only sent for the current user (`/me`); the server omits it for others.
+    let email: String?
     let displayName: String?
     let name: String?
     var interests: [String]?
@@ -296,7 +297,8 @@ nonisolated struct UserDTO: Codable, Identifiable, Hashable {
 
     var displayLabel: String {
         if let name = displayName, !name.isEmpty { return name }
-        return email
+        if let email, !email.isEmpty { return email }
+        return "Movie Buff member"
     }
 }
 
@@ -322,14 +324,15 @@ nonisolated struct FriendDTO: Codable, Identifiable, Hashable {
 
     var id: UUID { friendshipID }
 
-    var displayLabel: String {
-        if let name = user.displayName, !name.isEmpty { return name }
-        return user.email
-    }
+    var displayLabel: String { user.displayLabel }
 }
 
 nonisolated struct FriendRequestBody: Codable {
-    let email: String
+    /// Typed email or display name (manual add flow).
+    let email: String?
+    /// Direct target from a search result or profile — emails aren't exposed
+    /// for other users anymore, so selection flows send the ID.
+    let userID: UUID?
 }
 
 nonisolated struct ShareMovieRequest: Codable {
@@ -464,10 +467,7 @@ nonisolated struct WatchPartyParticipantDTO: Codable, Identifiable, Hashable {
     var statusEnum: WatchPartyParticipantStatus {
         WatchPartyParticipantStatus(rawValue: status) ?? .invited
     }
-    var displayLabel: String {
-        if let name = user.displayName, !name.isEmpty { return name }
-        return user.email
-    }
+    var displayLabel: String { user.displayLabel }
 }
 
 nonisolated struct WatchPartyDTO: Codable, Identifiable, Hashable {
@@ -516,10 +516,7 @@ nonisolated struct WatchPartyDTO: Codable, Identifiable, Hashable {
         participants.filter { $0.user.id != userID }
     }
 
-    var hostLabel: String {
-        if let name = host.displayName, !name.isEmpty { return name }
-        return host.email
-    }
+    var hostLabel: String { host.displayLabel }
 }
 
 // MARK: - Comments

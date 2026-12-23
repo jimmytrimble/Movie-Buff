@@ -4,6 +4,13 @@ import WebKit
 import UIKit
 #endif
 
+/// Push target for a reel's "See details" — registered once at the stack level
+/// (never inside the lazy pager rows, per the iOS 26 navigation rules).
+struct ReelDetailRoute: Identifiable, Hashable {
+    let imdbID: String
+    var id: String { imdbID }
+}
+
 struct ReelsView: View {
     @State private var reels: [ReelEntry] = []
     @State private var page: Int = 1
@@ -13,6 +20,8 @@ struct ReelsView: View {
     @State private var errorMessage: String?
     @State private var activeID: String?
     @State private var isMuted: Bool = true
+    /// Movie pushed from a card's "See details" button.
+    @State private var detailRoute: ReelDetailRoute?
     /// Feed-level saved/watched/rating state, fetched once and shared by every card.
     @State private var engagement = ReelEngagementStore()
 
@@ -36,6 +45,16 @@ struct ReelsView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .navigationBarHidden(true)
+        // Registered once here at the stack root — a destination inside the
+        // pager's LazyVStack rows would be torn down with offscreen cards.
+        .navigationDestination(item: $detailRoute) { route in
+            MovieDetailView(imdbID: route.imdbID)
+        }
+        // Single MovieSummary registration for this stack: deeper screens
+        // (PersonView filmography, pushed from a movie's detail) link by value.
+        .navigationDestination(for: MovieSummary.self) { movie in
+            MovieDetailView(imdbID: movie.imdbID)
+        }
         // Reels is an immersive, always-dark surface (like IG/TikTok), so pin the
         // subtree to dark regardless of the app's light/dark setting.
         .environment(\.colorScheme, .dark)
@@ -53,7 +72,8 @@ struct ReelsView: View {
                         isActive: activeID == reel.imdbID,
                         isMuted: isMuted,
                         engagement: engagement,
-                        onToggleMute: { isMuted.toggle() }
+                        onToggleMute: { isMuted.toggle() },
+                        onShowDetails: { detailRoute = ReelDetailRoute(imdbID: reel.imdbID) }
                     )
                     .containerRelativeFrame(.vertical)
                     // Subtle settle-in as each card pages into place.
@@ -115,7 +135,7 @@ struct ReelsView: View {
             hasMore = !fresh.isEmpty
             activeID = reels.first?.imdbID
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 
@@ -130,9 +150,11 @@ struct ReelsView: View {
             let deduped = filtered.filter { !existing.contains($0.imdbID) }
             reels.append(contentsOf: deduped)
             page += 1
-            if deduped.isEmpty { hasMore = false }
+            // Only a genuinely empty server page ends the feed; a page that was
+            // entirely filtered/deduped just tries the next page later.
+            if next.isEmpty { hasMore = false }
         } catch {
-            hasMore = false
+            // Transient failure: keep hasMore so a later scroll retries.
         }
     }
 }
@@ -215,18 +237,26 @@ private struct TrailerCard: View {
     let isMuted: Bool
     let engagement: ReelEngagementStore
     let onToggleMute: () -> Void
+    /// Asks the feed to push this reel's detail screen (the destination is
+    /// registered once at the stack level, not inside this lazy row).
+    let onShowDetails: () -> Void
 
     @Environment(AuthStore.self) private var auth
     @Environment(\.openURL) private var openURL
     @State private var isSaved = false
     @State private var isSaving = false
-    @State private var navToDetail = false
     @State private var playbackFailed = false
     @State private var showingComments = false
     @State private var rating: ReelRatingValue?
     @State private var isWatched = false
     @State private var isMarkingWatched = false
     @State private var isPaused = false
+    /// Tap-toggled visibility of the info overlay + action rail.
+    @State private var showControls = false
+    #if os(iOS)
+    /// Pending relative seek for the embedded player (±10s transport buttons).
+    @State private var seek: YouTubePlayerView.SeekCommand?
+    #endif
     @State private var showHeartBurst = false
     /// True once the embedded player reports it's actually rendering frames —
     /// until then the thumbnail stays up so there's never a black gap.
@@ -245,22 +275,27 @@ private struct TrailerCard: View {
     /// The video only plays when it's the active card AND the user hasn't paused it.
     private var isPlaying: Bool { isActive && !isPaused }
 
-    /// Controls stay off the video while it plays. A single tap pauses and
-    /// reveals them; when the video can't play at all there's nothing to block,
-    /// so they're always up.
+    /// Controls stay off the video while it plays. A single tap toggles them
+    /// (playback keeps going); when the video can't play at all there's nothing
+    /// to block, so they're always up and the movie stays identifiable.
     private var overlayVisible: Bool {
-        isPaused || playbackFailed || reel.youtubeID == nil
+        showControls || playbackFailed || reel.youtubeID == nil
     }
 
     var body: some View {
         ZStack {
             Color.black
             #if os(iOS)
-            if let id = reel.youtubeID, !playbackFailed {
+            // The web player is mounted ONLY while this card is the active page:
+            // a pager full of live WKWebViews (each with a JS polling timer)
+            // accumulates memory/CPU, and prefetched neighbors would autoplay
+            // before the first pause command could reach them.
+            if let id = reel.youtubeID, !playbackFailed, isActive {
                 YouTubePlayerView(
                     videoID: id,
                     isActive: isPlaying,
                     isMuted: isMuted,
+                    seek: seek,
                     onError: { playbackFailed = true },
                     onStateChange: { state in
                         // 1 == playing: frames are on screen, fade the warm-up out.
@@ -318,8 +353,9 @@ private struct TrailerCard: View {
                 .animation(.linear(duration: 0.25), value: progress)
             }
 
-            // Center play indicator, shown while paused (tap anywhere to resume).
-            if isPaused, reel.youtubeID != nil, !playbackFailed {
+            // Play hint while paused with controls tucked away, so the frozen
+            // frame doesn't read as a broken video.
+            if isPaused, !overlayVisible, reel.youtubeID != nil, !playbackFailed {
                 Image(systemName: "play.fill")
                     .font(.system(size: 60))
                     .foregroundStyle(Theme.textPrimary)
@@ -329,6 +365,17 @@ private struct TrailerCard: View {
             }
 
             if overlayVisible { overlay }
+
+            // Transport cluster (skip back · pause/play · skip ahead), layered on
+            // the video itself — the card's center is the 16:9 video's center.
+            // Comes up with the rest of the controls on tap; sits above the info
+            // overlay so its gradient can't steal the button taps.
+            #if os(iOS)
+            if overlayVisible, reel.youtubeID != nil, !playbackFailed {
+                transportControls
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            }
+            #endif
 
             // Double-tap "like" burst (Instagram-style).
             if showHeartBurst {
@@ -344,23 +391,34 @@ private struct TrailerCard: View {
         // Card-wide tap handling. Gestures live on the whole card so the info
         // overlay's gradient can't swallow them; the action buttons are real
         // controls, so they still take priority over these taps.
-        // Single tap → pause + reveal controls (resume hides them), double tap → like.
+        // Single tap → show/hide controls (video keeps playing; pause is a
+        // button in the rail), double tap → like.
         .contentShape(Rectangle())
         .onTapGesture(count: 2) {
             likeFromDoubleTap()
         }
         .onTapGesture {
-            guard reel.youtubeID != nil, !playbackFailed else { return }
             #if os(iOS)
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             #endif
             withAnimation(.easeInOut(duration: 0.2)) {
-                isPaused.toggle()
+                showControls.toggle()
             }
         }
-        // Reset the manual pause when this card scrolls off-screen so it plays on return.
+        // Reset playback state when this card scrolls off-screen: the player is
+        // unmounted (see above), so when it comes back it starts clean — warm-up
+        // thumbnail up, no stale seek, progress from zero.
         .onChange(of: isActive) { _, active in
-            if !active { isPaused = false }
+            if !active {
+                isPaused = false
+                showControls = false
+                hasStartedPlaying = false
+                progress = 0
+                thumbDrift = false
+                #if os(iOS)
+                seek = nil
+                #endif
+            }
         }
         .task {
             likedGenre = LikedGenres.match(reel.genres)
@@ -369,9 +427,6 @@ private struct TrailerCard: View {
             isSaved = engagement.savedIDs.contains(reel.imdbID)
             isWatched = engagement.watchedIDs.contains(reel.imdbID)
             rating = engagement.ratings[reel.imdbID]
-        }
-        .navigationDestination(isPresented: $navToDetail) {
-            MovieDetailView(imdbID: reel.imdbID)
         }
         .sheet(isPresented: $showingComments) {
             CommentsView(imdbID: reel.imdbID, movieTitle: reel.title)
@@ -391,14 +446,59 @@ private struct TrailerCard: View {
     }
 
     private var thumbnailFallback: some View {
-        CachedAsyncImage(url: reel.thumbnailURL) { phase in
-            switch phase {
-            case .success(let img): img.resizable().aspectRatio(contentMode: .fill)
-            default: Color.black
+        // The image lives in an overlay so its native size can't inflate the
+        // card's layout — a full-bleed `.fill` image would otherwise push the
+        // bottom-anchored info overlay outside the clipped card.
+        Color.black
+            .overlay(
+                CachedAsyncImage(url: reel.thumbnailURL) { phase in
+                    switch phase {
+                    case .success(let img): img.resizable().aspectRatio(contentMode: .fill)
+                    default: Color.black
+                    }
+                }
+            )
+            .overlay(Color.black.opacity(0.35))
+            .clipped()
+    }
+
+    #if os(iOS)
+    /// Centered pause/play + ±10s skip buttons, YouTube-chrome style.
+    private var transportControls: some View {
+        HStack(spacing: 36) {
+            transportButton(icon: "gobackward.10", size: 48, iconFont: .title3) {
+                seek = .by(-10)
+            }
+            transportButton(
+                icon: isPaused ? "play.fill" : "pause.fill",
+                size: 68,
+                iconFont: .system(size: 28, weight: .semibold)
+            ) {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    isPaused.toggle()
+                }
+            }
+            transportButton(icon: "goforward.10", size: 48, iconFont: .title3) {
+                seek = .by(10)
             }
         }
-        .overlay(Color.black.opacity(0.35))
     }
+
+    private func transportButton(icon: String, size: CGFloat, iconFont: Font, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(.ultraThinMaterial)
+                    .frame(width: size, height: size)
+                    .overlay(Circle().stroke(Theme.divider, lineWidth: 1))
+                Image(systemName: icon)
+                    .font(iconFont)
+                    .foregroundStyle(Theme.textPrimary)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+    #endif
 
     private var playbackFailedOverlay: some View {
         VStack(spacing: 14) {
@@ -412,7 +512,6 @@ private struct TrailerCard: View {
                 .font(.footnote)
                 .foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 40)
             if let url = URL(string: reel.trailer) {
                 Button {
                     openURL(url)
@@ -430,8 +529,12 @@ private struct TrailerCard: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding()
-        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 60)
+        .padding(.vertical, 16)
+        // Sit in the upper portion of the card: the title block + action rail
+        // stay visible on failed cards, so the message keeps clear of them.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.top, 110)
     }
 
     private var overlay: some View {
@@ -468,7 +571,7 @@ private struct TrailerCard: View {
                         }
                     }
                     Button {
-                        navToDetail = true
+                        onShowDetails()
                     } label: {
                         HStack(spacing: 4) {
                             Text("See details")
@@ -542,12 +645,15 @@ private struct TrailerCard: View {
             .padding(.bottom, 90) // clear the tab bar
         }
         .background(
+            // The gradient must not hit-test: it spans the whole card and would
+            // swallow taps meant for views layered beneath the overlay (the
+            // failed-playback card's "Watch on YouTube" button).
             LinearGradient(
                 colors: [.clear, .clear, .black.opacity(0.75)],
                 startPoint: .top, endPoint: .bottom
             )
+            .allowsHitTesting(false)
         )
-        .allowsHitTesting(true)
         .transition(.opacity)
     }
 
@@ -675,9 +781,20 @@ private struct TrailerCard: View {
 
 #if os(iOS)
 private struct YouTubePlayerView: UIViewRepresentable {
+    /// A one-shot relative seek; a fresh `id` makes the same offset re-apply.
+    struct SeekCommand: Equatable {
+        let id: UUID
+        let offset: Double
+
+        static func by(_ offset: Double) -> SeekCommand {
+            SeekCommand(id: UUID(), offset: offset)
+        }
+    }
+
     let videoID: String
     let isActive: Bool
     let isMuted: Bool
+    var seek: SeekCommand?
     let onError: () -> Void
     /// YouTube player state codes (1 == playing).
     let onStateChange: (Int) -> Void
@@ -717,7 +834,16 @@ private struct YouTubePlayerView: UIViewRepresentable {
         let audio = isMuted
             ? "if (window.mbPlayer && window.mbPlayer.mute) window.mbPlayer.mute();"
             : "if (window.mbPlayer && window.mbPlayer.unMute) window.mbPlayer.unMute();"
-        webView.evaluateJavaScript(playPause + audio, completionHandler: nil)
+        var script = playPause + audio
+        if let seek, seek.id != context.coordinator.lastSeekID {
+            context.coordinator.lastSeekID = seek.id
+            script += """
+            if (window.mbPlayer && window.mbPlayer.seekTo && window.mbPlayer.getCurrentTime) {
+              window.mbPlayer.seekTo(Math.max(0, window.mbPlayer.getCurrentTime() + (\(seek.offset))), true);
+            }
+            """
+        }
+        webView.evaluateJavaScript(script, completionHandler: nil)
     }
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
@@ -729,6 +855,9 @@ private struct YouTubePlayerView: UIViewRepresentable {
         let onStateChange: (Int) -> Void
         let onProgress: (Double, Double) -> Void
         private var hasReportedError = false
+        /// Last seek command already sent to the player, so updateUIView
+        /// re-runs don't repeat it.
+        var lastSeekID: UUID?
 
         init(onError: @escaping () -> Void,
              onStateChange: @escaping (Int) -> Void,

@@ -119,7 +119,8 @@ final class ShareModel {
         } catch let error as ShareAPIError {
             handle(error)
         } catch {
-            phase = .error(error.localizedDescription)
+            // Never surface a raw system error string to the user.
+            phase = .error("We couldn't finish finding movies in that post. Please try again.")
         }
     }
 
@@ -149,7 +150,8 @@ final class ShareModel {
         } catch let error as ShareAPIError {
             handle(error)
         } catch {
-            phase = .error(error.localizedDescription)
+            // Never surface a raw system error string to the user.
+            phase = .error("We couldn't save those just now. Please try again in a moment.")
         }
     }
 

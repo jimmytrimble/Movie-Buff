@@ -137,9 +137,10 @@ struct PersonView: View {
         #endif
         .toolbarBackground(Theme.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
-        .navigationDestination(for: MovieSummary.self) { movie in
-            MovieDetailView(imdbID: movie.imdbID)
-        }
+        // NOTE: deliberately no navigationDestination(for: MovieSummary.self) here.
+        // PersonView is always a pushed destination, and every stack that can push
+        // it registers MovieSummary once at its root — re-registering the same
+        // type at this depth corrupts navigation on iOS 26.
         .task { await load() }
     }
 
@@ -185,7 +186,7 @@ struct PersonView: View {
         do {
             credits = try await service.filmography(tmdbID: person.tmdbID)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 }

@@ -742,6 +742,10 @@ struct CommunityPostDetailView: View {
                                 .foregroundStyle(Theme.accent)
                         }
                     }
+                    // This sheet's own stack: person filmography links by value.
+                    .navigationDestination(for: MovieSummary.self) { linked in
+                        MovieDetailView(imdbID: linked.imdbID)
+                    }
             }
         }
         .task { await loadComments() }

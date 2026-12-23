@@ -120,17 +120,23 @@ final class CommunityChatSocket {
         let content: String
     }
 
-    func send(_ content: String) {
+    /// Attempts to send. Returns false when the socket isn't connected yet;
+    /// if the write fails later, `onFailure` runs on the main actor so the
+    /// caller can restore the user's draft instead of losing the message.
+    @discardableResult
+    func send(_ content: String, onFailure: @escaping @MainActor () -> Void = {}) -> Bool {
         guard let task,
               let data = try? JSONEncoder().encode(SendFrame(content: content)),
-              let text = String(data: data, encoding: .utf8) else { return }
+              let text = String(data: data, encoding: .utf8) else { return false }
         task.send(.string(text)) { error in
             if error != nil {
                 Task { @MainActor in
                     Toasts.shared.show("Couldn't send — reconnecting…", icon: "wifi.slash")
+                    onFailure()
                 }
             }
         }
+        return true
     }
 
     func loadOlder() async {
@@ -396,7 +402,15 @@ struct CommunityChatView: View {
             Toasts.shared.show("Let's keep it friendly — that message can't be sent.", icon: "hand.raised")
             return
         }
-        socket.send(text)
+        // Clear the draft only once the message is actually queued; if the write
+        // later fails, put the text back so nothing the user typed is lost.
+        let queued = socket.send(text) {
+            if draft.isEmpty { draft = text }
+        }
+        guard queued else {
+            Toasts.shared.show("Reconnecting to chat — try again in a second.", icon: "wifi.slash")
+            return
+        }
         draft = ""
         Haptics.light()
     }

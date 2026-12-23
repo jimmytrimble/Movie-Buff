@@ -26,7 +26,10 @@ struct LoginResponse: Content {
 
 struct UserDTO: Content {
     let id: UUID
-    let email: String
+    /// Present ONLY when this DTO describes the requesting user (auth responses,
+    /// /auth/me, own profile). Always nil when describing anyone else — emails
+    /// are private.
+    let email: String?
     let displayName: String
     let name: String?
     let interests: [String]
@@ -34,6 +37,7 @@ struct UserDTO: Content {
     let isPremium: Bool
     /// App-level moderator (users.is_admin, set directly in the DB).
     let isAdmin: Bool
+    /// Self-only, like `email`. Other users only ever see `isPremium`.
     let subscriptionExpiresAt: Date?
     let subscriptionProvider: String?
     let bio: String?
@@ -48,17 +52,20 @@ struct UserDTO: Content {
     let commentsVisibility: String
     let ratingsVisibility: String
 
-    init(_ user: User) throws {
+    /// `viewerIsSelf` defaults to false so call sites describing *another* user
+    /// can't accidentally leak private fields — pass true only where the DTO is
+    /// the requesting user themself.
+    init(_ user: User, viewerIsSelf: Bool = false) throws {
         self.id = try user.requireID()
-        self.email = user.email
+        self.email = viewerIsSelf ? user.email : nil
         self.displayName = user.displayName
         self.name = user.name
         self.interests = InterestTags.parse(user.interests)
         self.services = InterestTags.parse(user.services)
         self.isPremium = user.isPremium
         self.isAdmin = user.isAdmin == true
-        self.subscriptionExpiresAt = user.subscriptionExpiresAt
-        self.subscriptionProvider = user.subscriptionProvider
+        self.subscriptionExpiresAt = viewerIsSelf ? user.subscriptionExpiresAt : nil
+        self.subscriptionProvider = viewerIsSelf ? user.subscriptionProvider : nil
         self.bio = user.bio
         self.isPublic = user.isPublic
         self.showActivityFaces = user.showActivityFaces == true

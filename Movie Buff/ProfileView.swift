@@ -528,13 +528,20 @@ struct ProfileView: View {
             let interestsChanged = selectedInterests != Set(profile?.user.interests ?? [])
             if bioChanged || nameChanged || servicesChanged || interestsChanged {
                 Task {
-                    await saveInfo(
+                    let saved = await saveInfo(
                         bio: bioChanged || nameChanged ? bioDraft : nil,
                         name: bioChanged || nameChanged ? nameDraft : nil,
                         interests: interestsChanged ? orderedInterests(selectedInterests) : nil,
                         services: servicesChanged ? orderedServices(selectedServices) : nil
                     )
+                    // Leave edit mode only when the save landed — a failure keeps
+                    // the user's edits on screen (plus a toast) instead of
+                    // silently discarding them.
+                    if saved {
+                        withAnimation(.easeInOut(duration: 0.2)) { isEditing = false }
+                    }
                 }
+                return
             }
         } else {
             bioDraft = profile?.user.bio ?? ""
@@ -794,12 +801,15 @@ struct ProfileView: View {
             selectedServices = Set(loaded.user.services ?? [])
             selectedInterests = Set(loaded.user.interests ?? [])
         } catch {
-            errorMessage = error.localizedDescription
+            Toasts.shared.showError(error)
         }
         // Year-in-review card; quietly absent when the server predates it.
         wrapped = try? await service.wrapped()
     }
 
+    /// Returns true when the save landed on the server; failures toast and
+    /// return false so callers can keep unsaved edits on screen.
+    @discardableResult
     private func saveInfo(
         bio: String? = nil,
         name: String? = nil,
@@ -810,7 +820,7 @@ struct ProfileView: View {
         savedVisibility: ProfileVisibility? = nil,
         commentsVisibility: ProfileVisibility? = nil,
         ratingsVisibility: ProfileVisibility? = nil
-    ) async {
+    ) async -> Bool {
         isSavingInfo = true
         defer { isSavingInfo = false }
         do {
@@ -829,8 +839,10 @@ struct ProfileView: View {
             self.isPublic = updated.user.isPublic ?? false
             self.showFaces = updated.user.showActivityFaces ?? false
             await auth.refreshUser()
+            return true
         } catch {
-            errorMessage = error.localizedDescription
+            Toasts.shared.showError(error)
+            return false
         }
     }
 
@@ -841,13 +853,13 @@ struct ProfileView: View {
         do {
             guard let data = try await item.loadTransferable(type: Data.self),
                   let base64 = Self.downscaledJPEGBase64(data) else {
-                errorMessage = "Couldn't read that image."
+                Toasts.shared.show("We couldn't read that image. Try a different photo.")
                 return
             }
             _ = try await service.uploadAvatar(imageBase64: base64)
             await auth.refreshUser()
         } catch {
-            errorMessage = error.localizedDescription
+            Toasts.shared.showError(error)
         }
         #endif
     }
@@ -1308,7 +1320,7 @@ struct AccountSettingsView: View {
             try await auth.deleteAccount()
             dismiss()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 
@@ -1392,7 +1404,7 @@ struct AccountSettingsView: View {
             try? await Task.sleep(nanoseconds: 900_000_000)
             dismiss()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 }
@@ -1536,7 +1548,7 @@ struct PasswordResetSheet: View {
             infoMessage = "If that email is registered, a code has been sent. Check your inbox."
             step = .code
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 
@@ -1554,7 +1566,7 @@ struct PasswordResetSheet: View {
             try? await Task.sleep(nanoseconds: 900_000_000)
             dismiss()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserError.friendly(error)
         }
     }
 }

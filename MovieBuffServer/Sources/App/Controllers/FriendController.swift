@@ -95,11 +95,15 @@ struct FriendController: RouteCollection {
             excludedIDs.insert(friendship.$requester.id)
             excludedIDs.insert(friendship.$addressee.id)
         }
+        // Blocks (either direction) hide people from search entirely.
+        excludedIDs.formUnion(try await SafetyController.blockedRelatedIDs(for: userID, on: req.db))
 
         // Match on the public name fields (displayName or the optional real name).
         // SQLite LIKE is case-insensitive for ASCII, so `~~` is a contains-match.
         // Email is intentionally NOT searchable — users are found by name, not email.
+        // Only public profiles are discoverable (mirrors ProfileController.search).
         let matches = try await User.query(on: req.db)
+            .filter(\.$isPublic == true)
             .group(.or) { group in
                 group.filter(\.$displayName ~~ query)
                 group.filter(\.$name ~~ query)
@@ -120,17 +124,22 @@ struct FriendController: RouteCollection {
         let user = try req.auth.require(User.self)
         let userID = try user.requireID()
         let body = try req.content.decode(FriendRequestBody.self)
-        // Accept either an email or a username (display name). The client's search
-        // sends the selected user's email, but this also supports typing either.
-        let identifier = body.email.trimmingCharacters(in: .whitespacesAndNewlines)
-        let loweredEmail = identifier.lowercased()
-
-        let match = try await User.query(on: req.db)
-            .group(.or) { or in
-                or.filter(\.$email == loweredEmail)
-                or.filter(\.$displayName == identifier)
-            }
-            .first()
+        // Selection flows (search results, profiles) send the user's ID since
+        // emails are no longer exposed; typing an email or display name still works.
+        let match: User?
+        if let targetUserID = body.userID {
+            match = try await User.find(targetUserID, on: req.db)
+        } else if let raw = body.email?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let loweredEmail = raw.lowercased()
+            match = try await User.query(on: req.db)
+                .group(.or) { or in
+                    or.filter(\.$email == loweredEmail)
+                    or.filter(\.$displayName == raw)
+                }
+                .first()
+        } else {
+            throw Abort(.badRequest, reason: "Enter a name or email to send a request")
+        }
         guard let target = match else {
             throw Abort(.notFound, reason: "No user with that name or email")
         }
@@ -261,9 +270,19 @@ struct FriendController: RouteCollection {
 
         try await requireAcceptedFriendship(userID: userID, otherID: friendID, on: req.db)
 
+        // Honor the friend's saved-list visibility: "private" hides it even from
+        // friends (same behavior as ProfileController.buildProfile).
+        guard let friend = try await User.find(friendID, on: req.db) else {
+            throw Abort(.notFound)
+        }
+        guard ProfileVisibility.parse(friend.savedVisibility).allows(isSelf: false, isFriend: true) else {
+            return []
+        }
+
         let movies = try await SavedMovie.query(on: req.db)
             .filter(\.$user.$id == friendID)
             .sort(\.$addedAt, .descending)
+            .limit(200)
             .all()
         return try movies.map { try SavedMovieDTO($0) }
     }
