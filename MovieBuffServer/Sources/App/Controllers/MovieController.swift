@@ -30,6 +30,12 @@ struct MovieController: RouteCollection {
         premium.grouped(RateLimitMiddleware(limit: 20, window: 60, scope: "resolve"))
             .post("movies", "resolve", use: resolve)
 
+        // Premium: identify a movie/TV show from a video still or screenshot via
+        // a vision model (billed per call upstream — keep the budget tight; the
+        // window stays under RateLimitStore.maxEntryAge so pruning can't reset it).
+        premium.grouped(RateLimitMiddleware(limit: 5, window: 300, scope: "identify"))
+            .on(.POST, "movies", "identify", body: .collect(maxSize: "4mb"), use: identifyImage)
+
         // Free: "watched" list — tracks titles the user has already seen.
         // Independent of the saved list, so a movie can be in both.
         let watched = protected.grouped("me", "watched")
@@ -638,6 +644,83 @@ struct MovieController: RouteCollection {
         }
         req.logger.info("Resolve: \(titles.count) titles → \(matches.count) matched, \(unmatched.count) unmatched")
         return ExtractMoviesResponse(matches: matches, unmatched: unmatched)
+    }
+
+    /// Identifies the movie/TV show in a shared video still or screenshot.
+    /// A vision-capable Claude model proposes candidate titles, which are then
+    /// resolved against OMDB exactly like `/movies/resolve`; each match keeps
+    /// the model's confidence so the client can separate real identifications
+    /// from guesses. Candidates OMDB can't match come back in `unmatched`.
+    @Sendable
+    func identifyImage(req: Request) async throws -> IdentifyImageResponse {
+        _ = try req.auth.require(User.self)
+        let body = try req.content.decode(IdentifyImageRequest.self)
+
+        guard let imageData = Data(base64Encoded: body.imageBase64, options: [.ignoreUnknownCharacters]),
+              !imageData.isEmpty else {
+            throw Abort(.badRequest, reason: "That image couldn't be read. Try sharing the post again.")
+        }
+        guard imageData.count <= 3_000_000 else {
+            throw Abort(.badRequest, reason: "That image is too large to analyze. Try sharing the post again.")
+        }
+        guard let mediaType = Self.imageMediaType(of: imageData) else {
+            throw Abort(.badRequest, reason: "Only JPEG and PNG stills can be analyzed.")
+        }
+
+        let vision = try ClaudeVisionService.make(for: req)
+        let caption = body.context.map { String($0.prefix(400)) }
+        let candidates = try await vision.identifyTitles(
+            imageBase64: imageData.base64EncodedString(),
+            mediaType: mediaType,
+            caption: caption
+        )
+        guard !candidates.isEmpty else {
+            return IdentifyImageResponse(matches: [], unmatched: [])
+        }
+
+        let omdb = try OMDBService.make(for: req)
+        let resolved: [(Int, OMDBSearchResult?, String, String)] = await withTaskGroup(
+            of: (Int, OMDBSearchResult?, String, String).self
+        ) { group in
+            for (index, candidate) in candidates.enumerated() {
+                let input = TitleInput(
+                    title: String(candidate.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120)),
+                    year: candidate.year.isEmpty ? nil : candidate.year
+                )
+                let confidence = candidate.confidence
+                group.addTask {
+                    let match = try? await Self.resolveTitle(input, omdb: omdb)
+                    return (index, match, input.title, confidence)
+                }
+            }
+            var collected: [(Int, OMDBSearchResult?, String, String)] = []
+            for await entry in group { collected.append(entry) }
+            // Preserve the model's most-likely-first ordering.
+            return collected.sorted { $0.0 < $1.0 }
+        }
+
+        var seen = Set<String>()
+        var matches: [IdentifiedMatchDTO] = []
+        var unmatched: [String] = []
+        for (_, match, title, confidence) in resolved {
+            if let match {
+                if seen.insert(match.imdbID).inserted {
+                    matches.append(IdentifiedMatchDTO(movie: match, confidence: confidence))
+                }
+            } else if !title.isEmpty {
+                unmatched.append(title)
+            }
+        }
+        req.logger.info("Identify: \(candidates.count) candidates → \(matches.count) matched, \(unmatched.count) unmatched")
+        return IdentifyImageResponse(matches: matches, unmatched: unmatched)
+    }
+
+    /// Sniffs the image type from magic bytes — the base64 payload comes from an
+    /// untrusted client, so the declared type is never trusted.
+    private static func imageMediaType(of data: Data) -> String? {
+        if data.starts(with: [0xFF, 0xD8, 0xFF]) { return "image/jpeg" }
+        if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return "image/png" }
+        return nil
     }
 
     /// Picks the best OMDB search hit for a title: prefer an exact

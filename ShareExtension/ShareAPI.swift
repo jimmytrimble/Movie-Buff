@@ -62,6 +62,19 @@ struct ExtractResponse: Decodable, Sendable {
     let unmatched: [String]
 }
 
+/// One visually identified title with the vision model's confidence.
+/// Only "high" is treated as an identification; the rest are shown as
+/// clearly-labeled guesses behind a "couldn't identify" notice.
+struct IdentifiedMatch: Decodable, Sendable {
+    let movie: ExtractedMovie
+    let confidence: String
+}
+
+struct IdentifyResponse: Decodable, Sendable {
+    let matches: [IdentifiedMatch]
+    let unmatched: [String]
+}
+
 enum ShareAPIError: LocalizedError {
     case notSignedIn
     case premiumRequired
@@ -117,6 +130,18 @@ struct ShareAPI {
             }
         ]
         return try await post(path: "/movies/resolve", body: payload)
+    }
+
+    /// Sends a downscaled video still / screenshot to the server, which asks a
+    /// vision model to identify the show and resolves candidates via OMDB,
+    /// keeping each candidate's confidence. The server answers 503 when
+    /// visual identification isn't configured — callers degrade gracefully.
+    func identifyImage(_ imageData: Data, context: String?) async throws -> IdentifyResponse {
+        let payload: [String: Any] = [
+            "imageBase64": imageData.base64EncodedString(),
+            "context": context as Any
+        ]
+        return try await post(path: "/movies/identify", body: payload)
     }
 
     func saveMovies(_ movies: [ExtractedMovie]) async throws {

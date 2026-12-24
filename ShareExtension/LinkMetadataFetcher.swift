@@ -18,9 +18,17 @@ struct LinkMetadataFetcher {
         return URLSession(configuration: config)
     }()
 
-    /// The page's preview text (title + description), or nil when unreachable
-    /// or the page exposes nothing useful.
-    func previewText(for url: URL) async -> String? {
+    /// What a shared link's social preview exposes: the caption text and, for
+    /// video posts, the `og:image` — which platforms set to a frame of the
+    /// video. That still is what lets the server identify an unnamed show.
+    struct LinkPreview {
+        let text: String?
+        let imageURL: URL?
+    }
+
+    /// The page's preview metadata, or nil when unreachable or the page
+    /// exposes nothing useful.
+    func preview(for url: URL) async -> LinkPreview? {
         guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
             return nil
         }
@@ -48,7 +56,27 @@ struct LinkMetadataFetcher {
             .map(Self.decodeEntities)
             .joined(separator: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return joined.isEmpty ? nil : joined
+
+        let imageURL = Self.firstMeta(["og:image", "og:image:url", "twitter:image"], in: html)
+            .map(Self.decodeEntities)
+            .flatMap(URL.init(string:))
+            .flatMap { $0.scheme?.lowercased() == "https" ? $0 : nil }
+
+        if joined.isEmpty && imageURL == nil { return nil }
+        return LinkPreview(text: joined.isEmpty ? nil : joined, imageURL: imageURL)
+    }
+
+    /// Downloads a preview image (the post's video still), capped at 8 MB so a
+    /// hostile page can't balloon the extension's memory.
+    func imageData(from url: URL) async -> Data? {
+        guard url.scheme?.lowercased() == "https",
+              let (data, response) = try? await Self.session.data(from: url),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              !data.isEmpty, data.count <= 8_000_000 else {
+            return nil
+        }
+        return data
     }
 
     // MARK: - HTML scraping

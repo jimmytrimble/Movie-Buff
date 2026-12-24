@@ -210,6 +210,27 @@ struct ExtractMoviesResponse: Content {
     let unmatched: [String]
 }
 
+/// Request for `/movies/identify` — a downscaled JPEG/PNG video still or
+/// screenshot (base64) plus optional surrounding caption text used as a hint.
+struct IdentifyImageRequest: Content {
+    let imageBase64: String
+    let context: String?
+}
+
+/// One identified title: the resolved OMDB entry plus how sure the vision
+/// model was. The client shows "high" as an identification and the rest as
+/// clearly-labeled guesses behind a "couldn't identify" notice.
+struct IdentifiedMatchDTO: Content {
+    let movie: OMDBSearchResult
+    /// "high" | "medium" | "low"
+    let confidence: String
+}
+
+struct IdentifyImageResponse: Content {
+    let matches: [IdentifiedMatchDTO]
+    let unmatched: [String]
+}
+
 struct BatchSaveRequest: Content {
     let movies: [SaveMovieRequest]
 }

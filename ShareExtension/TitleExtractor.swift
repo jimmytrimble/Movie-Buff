@@ -153,7 +153,8 @@ struct TitleExtractor {
 
     /// Strips control characters/newlines, collapses whitespace, and caps length —
     /// so a crafted post can't smuggle control sequences or huge strings downstream.
-    private static func sanitize(_ raw: String) -> String {
+    /// Shared with StillIdentifier, which sanitizes the same way.
+    static func sanitize(_ raw: String) -> String {
         let scalars = raw.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
         let collapsed = String(String.UnicodeScalarView(scalars))
             .split(whereSeparator: { $0 == " " || $0 == "\t" })
@@ -163,7 +164,8 @@ struct TitleExtractor {
     }
 
     /// Only accept a plausible 4-digit year; anything else becomes nil.
-    private static func validYear(_ raw: String) -> String? {
+    /// Shared with StillIdentifier.
+    static func validYear(_ raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.range(of: "^[0-9]{4}$", options: .regularExpression) != nil,
               let value = Int(trimmed), (1870...2100).contains(value) else { return nil }

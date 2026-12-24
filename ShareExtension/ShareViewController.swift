@@ -37,6 +37,7 @@ final class ShareModel {
     enum Phase {
         case analyzing
         case analyzingVideo
+        case identifying
         case review
         case empty
         case saving
@@ -52,6 +53,16 @@ final class ShareModel {
     private(set) var matches: [ExtractedMovie] = []
     /// Titles inferred from context ("could it be one of these?") — never preselected.
     private(set) var suggestions: [ExtractedMovie] = []
+    /// Titles confidently identified from a video still / screenshot when the
+    /// post itself never names the show — never preselected.
+    private(set) var visualGuesses: [ExtractedMovie] = []
+    /// Low-confidence possibilities from visual identification. Shown only
+    /// behind a "couldn't identify the title" notice, so a guess is never
+    /// presented as if it were an identification.
+    private(set) var relatedGuesses: [ExtractedMovie] = []
+    /// True once visual identification ran — drives the "couldn't identify"
+    /// messaging when it came up empty.
+    private(set) var identifyAttempted = false
     private(set) var unmatched: [String] = []
     /// imdbIDs the user has chosen to save (defaults to all explicit matches).
     var selected: Set<String> = []
@@ -69,18 +80,24 @@ final class ShareModel {
         // by the time on-device extraction finishes and we call resolve.
         ShareAPI.warmUp()
 
-        // On-device model has to be ready before anything else.
-        if let unavailable = TitleExtractor.availability() {
-            phase = .unavailable(unavailable.message)
-            return
-        }
         guard let token = ShareKeychain.readToken(), !token.isEmpty else {
             phase = .signInRequired
             return
         }
+        let api = ShareAPI(token: token)
 
-        let text = await gatherSharedText()
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        let input = await gatherSharedInput()
+        let text = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canIdentify = input.stillURL != nil || input.screenshot != nil
+
+        // The on-device extractor needs Apple Intelligence; server-side visual
+        // identification doesn't, so only hard-stop when there's no image either.
+        let extractorUnavailable = TitleExtractor.availability()
+        if let extractorUnavailable, !canIdentify {
+            phase = .unavailable(extractorUnavailable.message)
+            return
+        }
+        guard !text.isEmpty || canIdentify else {
             phase = .error("Couldn't read that post. Try sharing a screenshot of it, or select and share the caption text.")
             return
         }
@@ -88,40 +105,126 @@ final class ShareModel {
         // Video analysis may have flipped the phase; settle back to the generic
         // "Finding movies…" state while the model extracts titles.
         phase = .analyzing
-        do {
-            let titles = try await TitleExtractor().extractTitles(from: text)
-            guard !titles.isEmpty else {
-                phase = .empty
+        if !text.isEmpty, extractorUnavailable == nil {
+            do {
+                let titles = try await TitleExtractor().extractTitles(from: text)
+                if !titles.isEmpty {
+                    // Resolve named titles and inferred guesses separately so guesses
+                    // can be offered without ever being preselected.
+                    let explicit = titles.filter(\.isExplicit)
+                    let guessed = titles.filter { !$0.isExplicit }
+                    async let explicitResolved = explicit.isEmpty
+                        ? ExtractResponse(matches: [], unmatched: [])
+                        : api.resolveTitles(explicit)
+                    async let guessedResolved = guessed.isEmpty
+                        ? ExtractResponse(matches: [], unmatched: [])
+                        : api.resolveTitles(guessed)
+
+                    let (found, inferred) = try await (explicitResolved, guessedResolved)
+                    matches = found.matches
+                    let foundIDs = Set(found.matches.map(\.id))
+                    suggestions = inferred.matches.filter { !foundIDs.contains($0.id) }
+                    // Only report misses for titles that were actually in the post;
+                    // a guess that doesn't resolve is just noise.
+                    unmatched = found.unmatched
+                    selected = Set(matches.map(\.id))
+                }
+            } catch let error as ShareAPIError {
+                handle(error)
+                return
+            } catch {
+                // Never surface a raw system error string to the user.
+                phase = .error("We couldn't finish finding movies in that post. Please try again.")
                 return
             }
-
-            // Resolve named titles and inferred guesses separately so guesses can
-            // be offered without ever being preselected.
-            let explicit = titles.filter(\.isExplicit)
-            let guessed = titles.filter { !$0.isExplicit }
-            let api = ShareAPI(token: token)
-            async let explicitResolved = explicit.isEmpty
-                ? ExtractResponse(matches: [], unmatched: [])
-                : api.resolveTitles(explicit)
-            async let guessedResolved = guessed.isEmpty
-                ? ExtractResponse(matches: [], unmatched: [])
-                : api.resolveTitles(guessed)
-
-            let (found, inferred) = try await (explicitResolved, guessedResolved)
-            matches = found.matches
-            let foundIDs = Set(found.matches.map(\.id))
-            suggestions = inferred.matches.filter { !foundIDs.contains($0.id) }
-            // Only report misses for titles that were actually in the post;
-            // a guess that doesn't resolve is just noise.
-            unmatched = found.unmatched
-            selected = Set(matches.map(\.id))
-            phase = (matches.isEmpty && suggestions.isEmpty) ? .empty : .review
-        } catch let error as ShareAPIError {
-            handle(error)
-        } catch {
-            // Never surface a raw system error string to the user.
-            phase = .error("We couldn't finish finding movies in that post. Please try again.")
         }
+
+        // The post never named the show (the meme-clip case): identify it from
+        // the post's video still (og:image) or the shared screenshot itself.
+        // Tier 1 is Apple's free on-device model; the paid server model only
+        // runs when the free tier couldn't confidently name it (and only if
+        // the server has a key configured). Only CONFIDENT results are ever
+        // presented as identifications — everything else goes to
+        // `relatedGuesses` behind a "couldn't identify" notice.
+        if matches.isEmpty, canIdentify {
+            phase = .identifying
+            if let imageData = await stillImageData(for: input) {
+                identifyAttempted = true
+                var related: [ExtractedMovie] = []
+
+                // Tier 1 — free, on-device, private. Image prompting needs
+                // iOS 27; older devices fall straight through to the server.
+                var confidentTitles: [TitleGuess] = []
+                var guessTitles: [TitleGuess] = []
+                if #available(iOS 27.0, *),
+                   let cgImage = UIImage(data: imageData)?.cgImage,
+                   let found = await StillIdentifier().identify(image: cgImage, caption: input.captionHint) {
+                    confidentTitles = found.filter(\.isConfident)
+                        .map { TitleGuess(title: $0.title, year: $0.year, isExplicit: false) }
+                    guessTitles = found.filter { !$0.isConfident }
+                        .map { TitleGuess(title: $0.title, year: $0.year, isExplicit: false) }
+                }
+
+                do {
+                    if !confidentTitles.isEmpty {
+                        visualGuesses = try await api.resolveTitles(confidentTitles).matches
+                    }
+
+                    // Tier 2 — server vision model, only when the free tier
+                    // couldn't identify it. A 503 ("not configured") or other
+                    // hiccup degrades silently to whatever we have.
+                    if visualGuesses.isEmpty {
+                        do {
+                            let identified = try await api.identifyImage(imageData, context: input.captionHint)
+                            visualGuesses = identified.matches
+                                .filter { $0.confidence == "high" }
+                                .map(\.movie)
+                            related += identified.matches
+                                .filter { $0.confidence != "high" }
+                                .map(\.movie)
+                            for title in identified.unmatched where !unmatched.contains(title) {
+                                unmatched.append(title)
+                            }
+                        } catch let error as ShareAPIError {
+                            switch error {
+                            case .notSignedIn, .premiumRequired:
+                                throw error
+                            case .server:
+                                break
+                            }
+                        }
+                    }
+
+                    // On-device guesses that resolve to real titles ride along
+                    // as possibilities; unresolved guesses are dropped as noise.
+                    if !guessTitles.isEmpty {
+                        related += (try? await api.resolveTitles(guessTitles))?.matches ?? []
+                    }
+
+                    var knownIDs = Set((matches + suggestions).map(\.id))
+                    visualGuesses = visualGuesses.filter { knownIDs.insert($0.id).inserted }
+                    relatedGuesses = related.filter { knownIDs.insert($0.id).inserted }
+                } catch let error as ShareAPIError {
+                    // Sign-in/premium walls matter when identification is the
+                    // only path to a result; otherwise keep what we found.
+                    switch error {
+                    case .notSignedIn, .premiumRequired:
+                        if matches.isEmpty && suggestions.isEmpty {
+                            handle(error)
+                            return
+                        }
+                    case .server:
+                        break
+                    }
+                } catch {
+                    // Network hiccup — fall through to whatever was found.
+                }
+            }
+        }
+
+        phase = (matches.isEmpty && suggestions.isEmpty && visualGuesses.isEmpty && relatedGuesses.isEmpty)
+            ? .empty
+            : .review
     }
 
     func toggle(_ movie: ExtractedMovie) {
@@ -137,7 +240,7 @@ final class ShareModel {
             phase = .signInRequired
             return
         }
-        let chosen = (matches + suggestions).filter { selected.contains($0.id) }
+        let chosen = (matches + suggestions + visualGuesses + relatedGuesses).filter { selected.contains($0.id) }
         guard !chosen.isEmpty else { return }
 
         phase = .saving
@@ -184,19 +287,33 @@ final class ShareModel {
 
     // MARK: Input gathering
 
-    /// Collects every usable piece of text from the shared items: the share
-    /// sheet's attributed text, plain-text attachments, OCR of any shared image,
-    /// and — for a shared video — on-screen text plus narration. Shared URLs are
-    /// NOT fed to the model as raw strings (a bare link has no movie signal and
+    /// Everything the share sheet gave us, in the forms the pipeline needs.
+    private struct SharedInput {
+        /// Labeled text sections for on-device title extraction.
+        var text: String = ""
+        /// The post's `og:image` — for video posts this is a frame of the video.
+        var stillURL: URL?
+        /// First shared image (screenshot), reused for visual identification.
+        var screenshot: UIImage?
+        /// Short caption text sent as a hint alongside the still.
+        var captionHint: String?
+    }
+
+    /// Collects every usable piece of the shared items: the share sheet's
+    /// attributed text, plain-text attachments, OCR of any shared image, and —
+    /// for a shared video — on-screen text plus narration. Shared URLs are NOT
+    /// fed to the model as raw strings (a bare link has no movie signal and
     /// invites hallucination); instead their link-preview metadata is fetched,
-    /// which is where Threads/X/Instagram put the post's caption. Sections are
-    /// labeled so the model knows what it's reading.
-    private func gatherSharedText() async -> String {
-        guard let items = extensionContext?.inputItems as? [NSExtensionItem] else { return "" }
+    /// which is where Threads/X/Instagram put the post's caption — and, for
+    /// video posts, a still frame (`og:image`) used for visual identification.
+    private func gatherSharedInput() async -> SharedInput {
+        guard let items = extensionContext?.inputItems as? [NSExtensionItem] else { return SharedInput() }
 
         var captions: [String] = []
         var media: [String] = []
         var urls: [URL] = []
+        var stillURL: URL?
+        var screenshot: UIImage?
 
         for item in items {
             if let text = item.attributedContentText?.string, !text.isEmpty {
@@ -218,9 +335,11 @@ final class ShareModel {
                         if !text.isEmpty { media.append(text) }
                     }
                 } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-                    if let image = await loadImage(from: provider),
-                       let text = await recognizeText(in: image) {
-                        media.append(text)
+                    if let image = await loadImage(from: provider) {
+                        if screenshot == nil { screenshot = image }
+                        if let text = await recognizeText(in: image) {
+                            media.append(text)
+                        }
                     }
                 } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
                     if let text = await loadText(from: provider) {
@@ -240,15 +359,16 @@ final class ShareModel {
         }
 
         // Threads/X/IG usually share ONLY the post URL — the caption lives in the
-        // page's OpenGraph tags. Fetch it (first couple of links is plenty).
+        // page's OpenGraph tags. Fetch it (first couple of links is plenty),
+        // keeping the first og:image (the video still) for identification.
         var previews: [String] = []
         if !urls.isEmpty {
             phase = .analyzing
             let fetcher = LinkMetadataFetcher()
             for url in urls.prefix(2) {
-                if let preview = await fetcher.previewText(for: url) {
-                    previews.append(preview)
-                }
+                guard let preview = await fetcher.preview(for: url) else { continue }
+                if let text = preview.text { previews.append(text) }
+                if stillURL == nil { stillURL = preview.imageURL }
             }
         }
 
@@ -262,7 +382,51 @@ final class ShareModel {
         if !media.isEmpty {
             sections.append("FROM THE IMAGE/VIDEO (on-screen text + narration):\n" + media.joined(separator: "\n"))
         }
-        return sections.joined(separator: "\n\n")
+
+        let hint = (previews + captions).joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return SharedInput(
+            text: sections.joined(separator: "\n\n"),
+            stillURL: stillURL,
+            screenshot: screenshot,
+            captionHint: hint.isEmpty ? nil : String(hint.prefix(400))
+        )
+    }
+
+    /// Produces the downscaled JPEG sent for visual identification: the post's
+    /// og:image still when available (the actual video frame), else the shared
+    /// screenshot itself.
+    private func stillImageData(for input: SharedInput) async -> Data? {
+        if let url = input.stillURL,
+           let data = await LinkMetadataFetcher().imageData(from: url),
+           let image = UIImage(data: data),
+           let jpeg = Self.downscaledJPEG(from: image) {
+            return jpeg
+        }
+        if let screenshot = input.screenshot,
+           let jpeg = Self.downscaledJPEG(from: screenshot) {
+            return jpeg
+        }
+        return nil
+    }
+
+    /// Re-encodes an image at ≤1024px on its longest side — plenty for show
+    /// identification while keeping upload (and server analysis) cheap.
+    private nonisolated static func downscaledJPEG(from image: UIImage, maxDimension: CGFloat = 1024) -> Data? {
+        let size = image.size
+        guard size.width > 0, size.height > 0 else { return nil }
+        let scale = min(1, maxDimension / max(size.width, size.height))
+        guard scale < 1 else { return image.jpegData(compressionQuality: 0.7) }
+        let target = CGSize(
+            width: (size.width * scale).rounded(.down),
+            height: (size.height * scale).rounded(.down)
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let rendered = UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+        return rendered.jpegData(compressionQuality: 0.7)
     }
 
     /// A shared plain-text payload that is really just a web link.
@@ -400,15 +564,24 @@ struct ShareRootView: View {
                 subtitle: "Reading on-screen text and narration on-device.",
                 spinner: true
             )
+        case .identifying:
+            StatusView(
+                systemImage: "sparkles",
+                title: "Identifying the show…",
+                subtitle: "Analyzing a still from the post.",
+                spinner: true
+            )
         case .saving:
             StatusView(systemImage: "square.and.arrow.down", title: "Saving…", spinner: true)
         case .done(let count):
             SavedSuccessView(count: count)
         case .empty:
             StatusView(
-                systemImage: "film",
-                title: "No movies found",
-                subtitle: "We couldn't spot any movies or shows in that post."
+                systemImage: model.identifyAttempted ? "questionmark.video" : "film",
+                title: model.identifyAttempted ? "Couldn't identify the title" : "No movies found",
+                subtitle: model.identifyAttempted
+                    ? "We couldn't confidently name the show in this post."
+                    : "We couldn't spot any movies or shows in that post."
             )
         case .signInRequired:
             UpsellView(
@@ -439,6 +612,26 @@ struct ShareRootView: View {
 
     private var reviewList: some View {
         List {
+            // Honesty first: when identification ran and nothing was confident,
+            // say so plainly before offering any guesses.
+            if model.identifyAttempted && model.visualGuesses.isEmpty {
+                Section {
+                    HStack(spacing: 12) {
+                        Image(systemName: "questionmark.video")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Couldn't identify the title")
+                                .font(.subheadline.weight(.semibold))
+                            Text("We couldn't confidently name the show in this post.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+
             if !model.matches.isEmpty {
                 Section {
                     ForEach(model.matches) { movie in
@@ -468,6 +661,42 @@ struct ShareRootView: View {
                     Text(model.matches.isEmpty ? "Could it be one of these?" : "Maybe also mentioned")
                 } footer: {
                     Text("Best guesses from the post's context — tap any you want to save.")
+                }
+            }
+
+            if !model.visualGuesses.isEmpty {
+                Section {
+                    ForEach(model.visualGuesses) { movie in
+                        Button {
+                            model.toggle(movie)
+                        } label: {
+                            MovieRow(movie: movie, isSelected: model.selected.contains(movie.id))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } header: {
+                    Text(model.matches.isEmpty && model.suggestions.isEmpty
+                         ? "Looks like it could be"
+                         : "From the video still")
+                } footer: {
+                    Text("Identified from a frame of the post — double-check before saving.")
+                }
+            }
+
+            if !model.relatedGuesses.isEmpty {
+                Section {
+                    ForEach(model.relatedGuesses) { movie in
+                        Button {
+                            model.toggle(movie)
+                        } label: {
+                            MovieRow(movie: movie, isSelected: model.selected.contains(movie.id))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } header: {
+                    Text("Possibilities to check")
+                } footer: {
+                    Text("Best guesses only — these may be unrelated. Save just the ones you recognize.")
                 }
             }
 
