@@ -212,7 +212,8 @@ struct CommunityRoomController: RouteCollection {
 
     private func requirePremium(_ user: User) throws {
         guard user.isPremium else {
-            throw Abort(.forbidden, reason: "Audio rooms are a Premium feature.")
+            // 402 is the app-wide "needs premium" signal (403 stays for bans/roles).
+            throw Abort(.paymentRequired, reason: "Audio rooms are a Premium feature.")
         }
     }
 

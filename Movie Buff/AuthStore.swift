@@ -166,12 +166,12 @@ final class AuthStore {
         }
     }
 
-    func register(email: String, password: String, displayName: String, name: String?, interests: [String]?) async {
+    func register(email: String, password: String, displayName: String, name: String?, interests: [String]?, referralCode: String? = nil) async {
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
         do {
-            let response = try await authService.register(email: email, password: password, displayName: displayName, name: name, interests: interests)
+            let response = try await authService.register(email: email, password: password, displayName: displayName, name: name, interests: interests, referralCode: referralCode)
             await apply(response)
         } catch {
             errorMessage = UserError.friendly(error)

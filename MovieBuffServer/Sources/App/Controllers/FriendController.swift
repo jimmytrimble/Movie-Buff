@@ -3,9 +3,11 @@ import Fluent
 
 struct FriendController: RouteCollection {
     func boot(routes: any RoutesBuilder) throws {
-        let premium = routes.grouped(UserToken.authenticator(), User.guardMiddleware(), PremiumMiddleware())
+        // Free: the social graph (friends, requests, shares) is part of the
+        // identity tier — any signed-in user.
+        let protected = routes.grouped(UserToken.authenticator(), User.guardMiddleware())
 
-        let friends = premium.grouped("friends")
+        let friends = protected.grouped("friends")
         friends.get(use: list)
         friends.get("search", use: searchUsers)
         friends.post("requests", use: sendRequest)
@@ -13,13 +15,18 @@ struct FriendController: RouteCollection {
         friends.delete(":friendshipID", use: removeOrDecline)
         friends.get("users", ":userID", "movies", use: friendSavedMovies)
         friends.post("users", ":userID", "share", use: shareMovie)
-        friends.get("users", ":userID", "shared-list", use: sharedList)
-        friends.post("users", ":userID", "shared-list", "request", use: requestSharedList)
-        friends.post("users", ":userID", "shared-list", "respond", use: respondSharedList)
-        friends.post("users", ":userID", "shared-list", use: addSharedListItem)
-        friends.delete("users", ":userID", "shared-list", ":imdbID", use: removeSharedListItem)
 
-        let shares = premium.grouped("shares")
+        // Premium: shared watchlists are an experience/capacity feature.
+        // Rejections here are 402 (PremiumMiddleware) so the client can route
+        // straight to the paywall.
+        let premiumFriends = protected.grouped(PremiumMiddleware()).grouped("friends")
+        premiumFriends.get("users", ":userID", "shared-list", use: sharedList)
+        premiumFriends.post("users", ":userID", "shared-list", "request", use: requestSharedList)
+        premiumFriends.post("users", ":userID", "shared-list", "respond", use: respondSharedList)
+        premiumFriends.post("users", ":userID", "shared-list", use: addSharedListItem)
+        premiumFriends.delete("users", ":userID", "shared-list", ":imdbID", use: removeSharedListItem)
+
+        let shares = protected.grouped("shares")
         shares.get(use: listShares)
         shares.get("unread-count", use: unreadShareCount)
         shares.post(":shareID", "read", use: markShareRead)

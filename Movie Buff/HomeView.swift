@@ -101,30 +101,43 @@ extension Font {
     static var marqueeLabel: Font { .caption2.weight(.heavy) }
 }
 
+/// Top-level tabs, used for push-driven tab switching (e.g. the "tonight" push).
+nonisolated enum MainTab: Hashable {
+    case browse, theaters, reels, party, find
+}
+
 struct HomeView: View {
     @Environment(AuthStore.self) private var auth
+    #if os(iOS)
+    @Environment(PushCoordinator.self) private var push
+    #endif
     @State private var notifications = NotificationsStore()
     @State private var browseFeed = BrowseFeedStore()
+    @State private var selectedTab: MainTab = .browse
 
     var body: some View {
-        TabView {
+        TabView(selection: $selectedTab) {
             NavigationStack { BrowseView() }
                 .tabItem { Label("Browse", systemImage: "play.house") }
                 .toolbarBackground(Theme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
+                .tag(MainTab.browse)
             NavigationStack { TheatersView() }
                 .tabItem { Label("Theaters", systemImage: "theatermasks.fill") }
                 .toolbarBackground(Theme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
+                .tag(MainTab.theaters)
             NavigationStack {
-                if auth.isPremium {
+                if auth.isSignedIn {
+                    // Reels is free for members — the server caps free users at
+                    // 10/day and the feed shows an upsell card when capped.
                     ReelsView()
                 } else {
                     ZStack {
                         Theme.backgroundGradient.ignoresSafeArea()
                         ScrollView {
                             PremiumUpsell(
-                                title: auth.isGuest ? "Sign in to watch Reels" : "Premium unlocks Reels",
+                                title: "Sign in to watch Reels",
                                 message: "Swipe through trailers picked for your taste."
                             )
                         }
@@ -134,6 +147,7 @@ struct HomeView: View {
                 .tabItem { Label("Reels", systemImage: "film.circle") }
                 .toolbarBackground(Theme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
+                .tag(MainTab.reels)
             NavigationStack {
                 if auth.isPremium {
                     WatchPartyTabView()
@@ -153,17 +167,34 @@ struct HomeView: View {
                 .toolbarBackground(Theme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
                 .badge(notifications.watchPartyInviteCount)
+                .tag(MainTab.party)
             NavigationStack { DiscoverView() }
                 .tabItem { Label("Find", systemImage: "sparkles") }
                 .toolbarBackground(Theme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
+                .tag(MainTab.find)
         }
         .tint(Theme.accent)
         .environment(notifications)
         .environment(browseFeed)
         .task {
-            if auth.isPremium { await notifications.refresh() }
+            if auth.isSignedIn { await notifications.refresh() }
         }
+        #if os(iOS)
+        // "Tonight" push → land on the Party tab (where Tonight picks live).
+        .onChange(of: push.pendingPartyTab) { _, pending in
+            if pending {
+                selectedTab = .party
+                push.pendingPartyTab = false
+            }
+        }
+        .onAppear {
+            if push.pendingPartyTab {
+                selectedTab = .party
+                push.pendingPartyTab = false
+            }
+        }
+        #endif
     }
 }
 
@@ -558,6 +589,11 @@ struct BrowseView: View {
                 if !heroItems.isEmpty {
                     FeaturedHeroCarousel(items: heroItems)
                         .posterAppear()
+                }
+                // The Daily Buff — one puzzle a day, signed-in members only.
+                if auth.isSignedIn {
+                    DailyBuffCard()
+                        .padding(.horizontal)
                 }
                 ForEach(browseFeed.sections) { section in
                     FeedCarousel(section: section, onSeeAll: seeAllAction(for: section))
@@ -1016,7 +1052,7 @@ private struct FeaturedHeroCarousel: View {
 }
 
 /// Long-press quick actions for any poster: save, mark watched, share with a friend.
-/// Premium-only — free/guest users just get the plain poster.
+/// Available to every signed-in user — guests just get the plain poster.
 private struct MovieQuickActions: ViewModifier {
     let movie: MovieSummary
 
@@ -1025,7 +1061,7 @@ private struct MovieQuickActions: ViewModifier {
     private let service = MovieService()
 
     func body(content: Content) -> some View {
-        if auth.isPremium {
+        if auth.isSignedIn {
             content
                 .contextMenu {
                     Button {
@@ -1183,12 +1219,10 @@ struct SavedView: View {
             Theme.backgroundGradient.ignoresSafeArea()
 
             ScrollView {
-                if !auth.isPremium {
+                if !auth.isSignedIn {
                     PremiumUpsell(
-                        title: auth.isGuest ? "Sign in to save movies" : "Premium unlocks Saved",
-                        message: auth.isGuest
-                            ? "Your saved list stays with your account so it's there whenever you sign in."
-                            : "Keep every movie you want to watch in one place, in sync across your devices."
+                        title: "Sign in to save movies",
+                        message: "Your saved list stays with your account so it's there whenever you sign in."
                     )
                 } else {
                     Picker("List", selection: $selectedTab) {
@@ -1268,7 +1302,7 @@ struct SavedView: View {
             }
         }
         .refreshable {
-            if auth.isPremium { await load() }
+            if auth.isSignedIn { await load() }
         }
         .environment(\.posterZoomNamespace, posterZoom)
         .navigationDestination(for: MovieSummary.self) { movie in
@@ -1276,7 +1310,7 @@ struct SavedView: View {
                 .posterZoomDestination(id: movie.imdbID)
         }
         .task {
-            if auth.isPremium { await load() }
+            if auth.isSignedIn { await load() }
         }
     }
 

@@ -28,7 +28,6 @@ struct MovieDetailView: View {
     @State private var showingShareSheet = false
     @State private var showingReviews = false
     @State private var showingGuestPrompt = false
-    @State private var showingPaywall = false
     @State private var showingTrailer = false
     /// Background wash sampled from the poster's average color.
     @State private var ambientTint: Color?
@@ -72,7 +71,8 @@ struct MovieDetailView: View {
             if detail != nil {
                 ToolbarItem(placement: .automatic) {
                     Button {
-                        if premiumGate() { showingReviews = true }
+                        // Comments are free for everyone.
+                        showingReviews = true
                     } label: {
                         Image(systemName: "bubble.left.and.bubble.right.fill")
                             .foregroundStyle(Theme.accent)
@@ -80,7 +80,9 @@ struct MovieDetailView: View {
                 }
                 ToolbarItem(placement: .automatic) {
                     Button {
-                        if premiumGate() { showingShareSheet = true }
+                        // Sending recs is free for signed-in users.
+                        if auth.isGuest { showingGuestPrompt = true }
+                        else { showingShareSheet = true }
                     } label: {
                         Image(systemName: "square.and.arrow.up")
                             .foregroundStyle(Theme.accent)
@@ -111,10 +113,7 @@ struct MovieDetailView: View {
             Button("Sign In") { auth.exitGuestMode() }
             Button("Not Now", role: .cancel) {}
         } message: {
-            Text("Create a free account to unlock premium features.")
-        }
-        .sheet(isPresented: $showingPaywall) {
-            PaywallView(reason: "Unlock the full Movie Buff experience.")
+            Text("Create a free account to save movies and join the conversation.")
         }
         #if os(iOS)
         .sheet(isPresented: $showingTrailer) {
@@ -243,8 +242,6 @@ struct MovieDetailView: View {
             Button {
                 if auth.isGuest {
                     showingGuestPrompt = true
-                } else if !auth.isPremium {
-                    showingPaywall = true
                 } else {
                     Task { await toggleSave() }
                 }
@@ -278,8 +275,6 @@ struct MovieDetailView: View {
                 Button {
                     if auth.isGuest {
                         showingGuestPrompt = true
-                    } else if !auth.isPremium {
-                        showingPaywall = true
                     } else {
                         Task { await toggleWatched() }
                     }
@@ -412,22 +407,13 @@ struct MovieDetailView: View {
 
     @ViewBuilder
     private func trailerButton(for detail: MovieDetail) -> some View {
+        // Trailers are free for everyone — the server returns keys to all users.
         Button {
-            if premiumGate() {
-                showingTrailer = true
-            }
+            showingTrailer = true
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: auth.isPremium ? "play.circle.fill" : "lock.fill")
+                Image(systemName: "play.circle.fill")
                 Text("Trailer")
-                if !auth.isPremium {
-                    Text("Premium")
-                        .font(.caption2.weight(.bold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Theme.gold.opacity(0.25), in: Capsule())
-                        .overlay(Capsule().stroke(Theme.gold.opacity(0.7), lineWidth: 0.5))
-                }
             }
             .font(.subheadline.weight(.semibold))
             .frame(maxWidth: .infinity)
@@ -564,8 +550,8 @@ struct MovieDetailView: View {
             errorMessage = UserError.friendly(error)
             sourcesState = .failed
         }
-        // Saved/watched checks are premium-only; only ask the server when it'd succeed.
-        if auth.isPremium {
+        // Saved/watched state needs an account; only ask the server when it'd succeed.
+        if auth.isSignedIn {
             if let saved = try? await service.savedMovies() {
                 isSaved = saved.contains { $0.imdbID == imdbID }
             }
@@ -579,20 +565,6 @@ struct MovieDetailView: View {
     /// the detail screen still shows OMDB's text Director/Cast fallback.
     private func loadCredits() async {
         credits = try? await service.credits(imdbID: imdbID)
-    }
-
-    /// Routes non-premium users to the right upsell. Returns true if the caller
-    /// can proceed with the premium action.
-    private func premiumGate() -> Bool {
-        if auth.isGuest {
-            showingGuestPrompt = true
-            return false
-        }
-        if !auth.isPremium {
-            showingPaywall = true
-            return false
-        }
-        return true
     }
 
     private func toggleSave() async {

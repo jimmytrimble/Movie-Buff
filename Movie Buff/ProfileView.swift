@@ -307,6 +307,7 @@ struct ProfileView: View {
                                 if let wrapped, wrapped.totalWatched >= 3 {
                                     WrappedTeaserCard(wrapped: wrapped) { showingWrapped = true }
                                 }
+                                InviteFriendsCard()
                                 ProfileContentTabs(profile: profile, selectedTab: $selectedTab)
                             }
                         }
@@ -879,6 +880,122 @@ struct ProfileView: View {
         return resized.jpegData(compressionQuality: quality)?.base64EncodedString()
     }
     #endif
+}
+
+// MARK: - Invite friends (referral)
+
+/// "Give a week, get a week" referral card on the user's own profile. Loads the
+/// invite code lazily the first time the card appears.
+struct InviteFriendsCard: View {
+    @State private var referral: ReferralDTO?
+    @State private var loadFailed = false
+
+    private let service = ReferralService()
+
+    private var shareText: String? {
+        referral.map {
+            "Join me on Movie Buff 🍿 Use invite code \($0.code) when you sign up and we both get a week of Premium!"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "gift.fill")
+                    .font(.title3)
+                    .foregroundStyle(Theme.gold)
+                    .frame(width: 40, height: 40)
+                    .background(Theme.gold.opacity(0.14), in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text("Invite friends")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(Theme.textPrimary)
+                        Image(systemName: "sparkles")
+                            .font(.caption)
+                            .foregroundStyle(Theme.gold)
+                    }
+                    Text("Give a week of Premium, get a week")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                Spacer(minLength: 0)
+            }
+
+            if let referral {
+                HStack(spacing: 10) {
+                    Button {
+                        copyCode(referral.code)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(referral.code)
+                                .font(.system(.subheadline, design: .monospaced).weight(.bold))
+                                .foregroundStyle(Theme.gold)
+                            Image(systemName: "doc.on.doc")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Theme.textSecondary)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(Theme.gold.opacity(0.35), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    if let shareText {
+                        ShareLink(item: shareText) {
+                            Label("Share", systemImage: "square.and.arrow.up")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(Theme.onAccent)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 9)
+                                .background(Theme.accentGradient, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer(minLength: 0)
+                }
+                Text("\(referral.redeemedCount)/\(referral.maxRewards) rewards earned")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.textTertiary)
+            } else if loadFailed {
+                Text("Couldn't load your invite code — pull to refresh or try again later.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+            } else {
+                ProgressView()
+                    .tint(Theme.textSecondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle(cornerRadius: 16)
+        .task {
+            guard referral == nil else { return }
+            do {
+                referral = try await service.myReferral()
+                loadFailed = false
+            } catch {
+                loadFailed = true
+            }
+        }
+    }
+
+    private func copyCode(_ code: String) {
+        #if canImport(UIKit)
+        UIPasteboard.general.string = code
+        #elseif canImport(AppKit)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(code, forType: .string)
+        #endif
+        Haptics.light()
+        Toasts.shared.show("Code copied", icon: "doc.on.doc.fill")
+    }
 }
 
 // MARK: - Shared profile content (saved / comments / ratings)

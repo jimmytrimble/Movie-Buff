@@ -52,6 +52,24 @@ final class User: Model, @unchecked Sendable {
     @OptionalField(key: "avatar_data") var avatarData: Data?
     @OptionalField(key: "avatar_content_type") var avatarContentType: String?
 
+    // Reels daily quota for free users (premium is unlimited). The date is a
+    // UTC "yyyy-MM-dd" string; when it differs from today the count resets.
+    @OptionalField(key: "reels_quota_date") var reelsQuotaDate: String?
+    @OptionalField(key: "reels_quota_count") var reelsQuotaCount: Int?
+
+    // Invite loop. `referralCode` is this user's own shareable code (lazily
+    // generated, unique). `referredBy` records who invited them.
+    // `referralRewardsGranted` counts +7-day rewards already granted to this
+    // user as an inviter (capped at 5).
+    @OptionalField(key: "referral_code") var referralCode: String?
+    @OptionalField(key: "referred_by") var referredBy: UUID?
+    @OptionalField(key: "referral_rewards_granted") var referralRewardsGranted: Int?
+
+    // Re-engagement push stamps (claim-first, so a crash mid-send can only
+    // under-notify).
+    @OptionalField(key: "last_tonight_push_at") var lastTonightPushAt: Date?
+    @OptionalField(key: "last_digest_push_at") var lastDigestPushAt: Date?
+
     @Children(for: \.$user) var savedMovies: [SavedMovie]
     @Children(for: \.$user) var tokens: [UserToken]
 

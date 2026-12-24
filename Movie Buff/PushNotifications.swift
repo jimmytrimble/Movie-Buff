@@ -14,8 +14,15 @@ final class PushCoordinator {
     /// Set by notification-tap handling; observed by ContentView to present a deep-link sheet.
     var pendingImdbID: String?
 
-    /// A community to open (premiere-night pushes). Takes precedence over `pendingImdbID`.
+    /// A community to open (premiere-night / poll-result pushes). Takes precedence
+    /// over `pendingImdbID`.
     var pendingCommunityID: UUID?
+
+    /// "tonight" push: switch to the Party tab (observed by HomeView).
+    var pendingPartyTab = false
+
+    /// "community_digest" push: open the notifications inbox (observed by ContentView).
+    var pendingInbox = false
 
     /// Current OS notification permission for our app.
     var authorizationStatus: UNAuthorizationStatus = .notDetermined
@@ -51,7 +58,22 @@ final class PushCoordinator {
         }
     }
 
-    func handleNotificationTap(imdbID: String?, communityID: String? = nil) {
+    func handleNotificationTap(imdbID: String?, communityID: String? = nil, type: String? = nil) {
+        switch type {
+        case "tonight":
+            // No extra fields — land on the Party tab, where Tonight picks live.
+            pendingPartyTab = true
+            return
+        case "community_digest":
+            // Open the notifications inbox (the same surface as the bell icon).
+            pendingInbox = true
+            return
+        case "community_poll_result":
+            // Deep-link into the community, same path as premiere pushes.
+            break
+        default:
+            break
+        }
         if let communityID, let uuid = UUID(uuidString: communityID) {
             pendingCommunityID = uuid
             return
@@ -64,6 +86,8 @@ final class PushCoordinator {
     func clearPending() {
         pendingImdbID = nil
         pendingCommunityID = nil
+        pendingPartyTab = false
+        pendingInbox = false
     }
 
     // MARK: - Internals
@@ -152,8 +176,9 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
         let userInfo = response.notification.request.content.userInfo
         let imdbID = userInfo["imdbID"] as? String
         let communityID = userInfo["communityID"] as? String
+        let type = userInfo["type"] as? String
         await MainActor.run {
-            PushCoordinator.shared.handleNotificationTap(imdbID: imdbID, communityID: communityID)
+            PushCoordinator.shared.handleNotificationTap(imdbID: imdbID, communityID: communityID, type: type)
         }
     }
 }

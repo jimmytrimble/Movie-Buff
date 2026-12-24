@@ -205,11 +205,11 @@ struct FriendsView: View {
         ZStack {
             Theme.backgroundGradient.ignoresSafeArea()
 
-            if !auth.isPremium {
+            if !auth.isSignedIn {
                 ScrollView {
                     PremiumUpsell(
-                        title: auth.isGuest ? "Sign in to add friends" : "Premium unlocks Friends",
-                        message: "Share movies, get recommendations, and start watch parties with friends."
+                        title: "Sign in to add friends",
+                        message: "Share movies, get recommendations, and swap picks with friends."
                     )
                 }
             } else {
@@ -402,13 +402,16 @@ struct FriendsView: View {
             }
         }
         .task {
-            if auth.isPremium {
+            if auth.isSignedIn {
                 await notifications.refresh()
-                messagesUnread = (try? await messageService.unreadCount()) ?? 0
+                // Messages stay premium — only ask the server when it'd succeed.
+                if auth.isPremium {
+                    messagesUnread = (try? await messageService.unreadCount()) ?? 0
+                }
             }
         }
         .task(id: trimmedQuery) {
-            if auth.isPremium { await runSearch() }
+            if auth.isSignedIn { await runSearch() }
         }
         #if os(iOS)
         .task { await push.refreshAuthorizationStatus() }

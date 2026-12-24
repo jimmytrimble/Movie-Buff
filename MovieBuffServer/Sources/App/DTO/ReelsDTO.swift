@@ -1,5 +1,13 @@
 import Vapor
 
+/// Envelope for `GET /reels`. `dailyLimitReached` is true when a free user has
+/// exhausted today's quota — including the request that serves the final
+/// remainder. Premium users: always false.
+struct ReelsFeedResponse: Content {
+    let reels: [ReelEntry]
+    let dailyLimitReached: Bool
+}
+
 struct ReelEntry: Content, Codable {
     let imdbID: String
     let title: String

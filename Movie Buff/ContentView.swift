@@ -100,6 +100,12 @@ struct ContentView: View {
             .preferredColorScheme(themeScheme)
             .environment(auth)
         }
+        // "community_digest" push → the notifications inbox (same surface as the bell).
+        .sheet(isPresented: pendingInboxBinding) {
+            PushInboxSheet()
+                .preferredColorScheme(themeScheme)
+                .environment(auth)
+        }
         .sheet(item: pendingCommunityBinding) { item in
             NavigationStack {
                 CommunityDeepLinkView(communityID: item.value)
@@ -136,6 +142,13 @@ struct ContentView: View {
         )
     }
 
+    private var pendingInboxBinding: Binding<Bool> {
+        Binding(
+            get: { push.pendingInbox },
+            set: { if !$0 { push.pendingInbox = false } }
+        )
+    }
+
     /// Force the chosen appearance onto every window so presented sheets flip live.
     private func applyWindowStyle(_ mode: AppThemeMode) {
         let style: UIUserInterfaceStyle
@@ -158,6 +171,18 @@ struct ContentView: View {
 private struct PendingDeepLink: Identifiable {
     let value: String
     var id: String { value }
+}
+
+/// Hosts the notifications inbox for a "community_digest" push tap. The inbox
+/// normally lives behind the bell in FriendsView with HomeView's store; from a
+/// push we present the same view with its own store instance.
+private struct PushInboxSheet: View {
+    @State private var notifications = NotificationsStore()
+
+    var body: some View {
+        NotificationsInboxView()
+            .environment(notifications)
+    }
 }
 
 private struct PendingCommunityLink: Identifiable {

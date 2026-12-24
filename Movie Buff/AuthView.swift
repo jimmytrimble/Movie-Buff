@@ -33,6 +33,7 @@ struct AuthView: View {
     @State private var selectedInterests: Set<String> = []
     @State private var password = ""
     @State private var confirmPassword = ""
+    @State private var inviteCode = ""
     @State private var showingResetSheet = false
 
     private var passwordTooShort: Bool { !password.isEmpty && password.count < 8 }
@@ -52,6 +53,10 @@ struct AuthView: View {
 
     private var trimmedDisplayName: String {
         displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var trimmedInviteCode: String {
+        inviteCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
     }
 
     var body: some View {
@@ -203,6 +208,21 @@ struct AuthView: View {
                 if passwordMismatch {
                     hint("Passwords do not match.")
                 }
+                inputRow(icon: "gift.fill") {
+                    TextField("", text: $inviteCode, prompt: fieldPrompt("Invite code (optional)"))
+                        #if os(iOS)
+                        .textInputAutocapitalization(.characters)
+                        #endif
+                        .autocorrectionDisabled()
+                        .onChange(of: inviteCode) { _, newValue in
+                            // Codes are 6 characters — trim anything extra as they type.
+                            let cleaned = String(newValue.prefix(6))
+                            if cleaned != newValue { inviteCode = cleaned }
+                        }
+                }
+                if !trimmedInviteCode.isEmpty {
+                    hint("You and your friend each get a week of Premium. 🍿")
+                }
             }
         }
     }
@@ -337,7 +357,8 @@ struct AuthView: View {
                 password: password,
                 displayName: trimmedDisplayName,
                 name: trimmedName.isEmpty ? nil : trimmedName,
-                interests: selectedInterests.isEmpty ? nil : Array(selectedInterests)
+                interests: selectedInterests.isEmpty ? nil : Array(selectedInterests),
+                referralCode: trimmedInviteCode.isEmpty ? nil : trimmedInviteCode
             )
         } else {
             await auth.login(

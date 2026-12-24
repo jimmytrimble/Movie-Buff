@@ -162,7 +162,8 @@ struct CommunityController: RouteCollection {
                 .filter(\.$status == CommunityMemberStatus.active.rawValue)
                 .count()
             guard count < Self.freeJoinLimit else {
-                throw Abort(.forbidden,
+                // 402: the fix is upgrading, not permissions.
+                throw Abort(.paymentRequired,
                             reason: "Free accounts can join up to \(Self.freeJoinLimit) communities. Go Premium for unlimited.")
             }
         }
@@ -241,7 +242,8 @@ struct CommunityController: RouteCollection {
             .count()
         let limit = user.isPremium ? Self.premiumProposalLimit : Self.freeProposalLimit
         guard openProposals < limit else {
-            throw Abort(.forbidden, reason: user.isPremium
+            // 402: the fix is upgrading, not permissions.
+            throw Abort(.paymentRequired, reason: user.isPremium
                 ? "You can have up to \(limit) open proposals at once."
                 : "Free accounts can have 1 open proposal at a time. Go Premium for up to \(Self.premiumProposalLimit).")
         }

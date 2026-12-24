@@ -5,10 +5,12 @@ struct CommentController: RouteCollection {
     private let pageSize = 25
 
     func boot(routes: any RoutesBuilder) throws {
-        let premium = routes
-            .grouped(UserToken.authenticator(), User.guardMiddleware(), PremiumMiddleware())
+        // Free: comments + watch progress are social/identity features for
+        // every signed-in user.
+        let protected = routes
+            .grouped(UserToken.authenticator(), User.guardMiddleware())
 
-        let movieComments = premium.grouped("movies", ":imdbID", "comments")
+        let movieComments = protected.grouped("movies", ":imdbID", "comments")
         movieComments.get(use: list)
         movieComments.post(use: create)
         movieComments.delete(":commentID", use: delete)
@@ -17,7 +19,7 @@ struct CommentController: RouteCollection {
         movieComments.get(":commentID", "replies", use: listReplies)
 
         // Watch progress for series — powers spoiler-safe episode gating.
-        let progress = premium.grouped("movies", ":imdbID", "progress")
+        let progress = protected.grouped("movies", ":imdbID", "progress")
         progress.get(use: getProgress)
         progress.put(use: setProgress)
         progress.delete(use: clearProgress)

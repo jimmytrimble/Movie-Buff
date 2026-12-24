@@ -64,6 +64,7 @@ struct CommunityDetailView: View {
                 if current.isMember {
                     chatSection
                     boardSection
+                    CommunityPollCard(community: current)
                     eventsSection
                     partiesSection
                     roomsSection

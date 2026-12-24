@@ -8,6 +8,17 @@ struct RegisterRequest: Content {
     let name: String?
     /// Optional movie/TV interest tags chosen at sign-up (drives community suggestions).
     let interests: [String]?
+    /// Optional invite code from a friend. Valid codes grant both sides +7 days
+    /// premium; invalid/unknown codes are silently ignored (never fail signup).
+    let referralCode: String?
+}
+
+/// `GET /me/referral` — the caller's shareable invite code + reward progress.
+struct ReferralInfoResponse: Content {
+    let code: String
+    let rewardDays: Int
+    let redeemedCount: Int
+    let maxRewards: Int
 }
 
 extension RegisterRequest: Validatable {

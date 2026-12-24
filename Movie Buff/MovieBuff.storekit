@@ -21,7 +21,7 @@
         {
           "adHocOffers" : [],
           "codeOffers" : [],
-          "displayPrice" : "3.99",
+          "displayPrice" : "4.99",
           "familyShareable" : false,
           "groupNumber" : 1,
           "internalID" : "movie-buff-monthly",
@@ -32,7 +32,7 @@
           },
           "localizations" : [
             {
-              "description" : "Unlock Watch Parties, Reels, Comments, Friends, Sharing, and Saved list.",
+              "description" : "Watch Parties, AI Find, Messages, audio rooms, unlimited Reels, save-from-anywhere, and shared lists.",
               "displayName" : "Movie Buff Premium",
               "locale" : "en_US"
             }
@@ -58,7 +58,7 @@
           },
           "localizations" : [
             {
-              "description" : "Unlock Watch Parties, Reels, Comments, Friends, Sharing, and Saved list — best value.",
+              "description" : "Watch Parties, AI Find, Messages, audio rooms, unlimited Reels, save-from-anywhere, and shared lists — best value.",
               "displayName" : "Movie Buff Premium (Annual)",
               "locale" : "en_US"
             }

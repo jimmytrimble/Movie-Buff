@@ -15,9 +15,9 @@ struct MovieController: RouteCollection {
         movies.get(":imdbID", use: detail)
         movies.get(":imdbID", "credits", use: credits)
 
-        // Premium: saved-list read/write requires a subscription.
-        let premium = protected.grouped(PremiumMiddleware())
-        let myMovies = premium.grouped("me", "movies")
+        // Free: saved-list read/write — keeping your own watchlist is part of
+        // the core identity tier, available to every signed-in user.
+        let myMovies = protected.grouped("me", "movies")
         myMovies.get(use: list)
         myMovies.post(use: save)
         myMovies.post("batch", use: saveBatch)
@@ -26,12 +26,13 @@ struct MovieController: RouteCollection {
         // Premium: resolve movie/TV titles to real OMDB entries. Titles are
         // extracted on-device (Foundation Models) by the Share Extension; the
         // server only matches them against OMDB for imdbIDs + posters.
+        let premium = protected.grouped(PremiumMiddleware())
         premium.grouped(RateLimitMiddleware(limit: 20, window: 60, scope: "resolve"))
             .post("movies", "resolve", use: resolve)
 
-        // Premium: "watched" list — tracks titles the user has already seen.
+        // Free: "watched" list — tracks titles the user has already seen.
         // Independent of the saved list, so a movie can be in both.
-        let watched = premium.grouped("me", "watched")
+        let watched = protected.grouped("me", "watched")
         watched.get(use: listWatched)
         watched.post(use: markWatched)
         watched.delete(":imdbID", use: unmarkWatched)
@@ -403,11 +404,12 @@ struct MovieController: RouteCollection {
         guard let imdbID = req.parameters.get("imdbID"), !imdbID.isEmpty else {
             throw Abort(.badRequest, reason: "Missing imdbID")
         }
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
         let omdbService = try OMDBService.make(for: req)
 
         async let omdb = omdbService.detail(imdbID: imdbID)
-        async let watchmode = Self.fetchWatchMode(imdbID: imdbID, includeTrailer: user.isPremium, req: req)
+        // Trailers are free for everyone (identity + discovery tier).
+        async let watchmode = Self.fetchWatchMode(imdbID: imdbID, includeTrailer: true, req: req)
 
         let detail = try await omdb
         let (streaming, genres, trailerKey) = await watchmode

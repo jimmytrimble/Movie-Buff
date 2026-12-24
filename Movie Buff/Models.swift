@@ -48,6 +48,18 @@ nonisolated struct RegisterRequest: Codable {
     let displayName: String
     let name: String?
     let interests: [String]?
+    /// Optional invite code from a friend — invalid codes are silently ignored server-side.
+    let referralCode: String?
+}
+
+// MARK: - Invite loop (referrals)
+
+/// The signed-in user's invite code and reward progress (`GET /me/referral`).
+nonisolated struct ReferralDTO: Codable, Hashable {
+    let code: String
+    let rewardDays: Int
+    let redeemedCount: Int
+    let maxRewards: Int
 }
 
 // MARK: - Communities
@@ -629,6 +641,13 @@ nonisolated struct ReelRatingEntry: Codable, Identifiable, Hashable {
     var value: ReelRatingValue? { ReelRatingValue(rawValue: rating) }
 }
 
+/// Envelope for `GET /reels`: the page of reels plus whether the free daily cap
+/// (10/day) has been hit. Premium users always get `dailyLimitReached == false`.
+nonisolated struct ReelsFeedResponse: Codable {
+    let reels: [ReelEntry]
+    let dailyLimitReached: Bool
+}
+
 nonisolated struct ReelEntry: Codable, Identifiable, Hashable {
     let imdbID: String
     let title: String
@@ -1004,6 +1023,75 @@ nonisolated struct CreateCommunityEventRequest: Codable {
     let startsAt: Date
 }
 
+// MARK: - Weekly community polls
+
+/// One votable movie in a community poll. Options arrive pre-sorted by votes.
+nonisolated struct PollOptionDTO: Codable, Identifiable, Hashable {
+    let id: UUID
+    let imdbID: String
+    let title: String
+    let year: String?
+    let poster: String?
+    let voteCount: Int
+    let votedByMe: Bool
+
+    var posterURL: URL? {
+        guard let poster, poster != "N/A" else { return nil }
+        return URL(string: poster)
+    }
+}
+
+/// The winning title of a closed poll.
+nonisolated struct PollWinnerDTO: Codable, Hashable {
+    let imdbID: String
+    let title: String
+    let poster: String?
+
+    var posterURL: URL? {
+        guard let poster, poster != "N/A" else { return nil }
+        return URL(string: poster)
+    }
+}
+
+/// A community's weekly "what are we watching" poll.
+nonisolated struct PollDTO: Codable, Identifiable, Hashable {
+    let id: UUID
+    let question: String
+    let closesAt: Date
+    let eventAt: Date
+    /// "open" | "closed" | "cancelled"
+    let status: String
+    let totalVotes: Int
+    /// The option the caller voted for, if any.
+    let myOptionID: UUID?
+    /// Caller can cancel the poll (creator/mods).
+    let canManage: Bool
+    let winner: PollWinnerDTO?
+    let options: [PollOptionDTO]
+
+    var isOpen: Bool { status == "open" }
+    var isClosed: Bool { status == "closed" }
+}
+
+/// A movie added as a poll option (creation + member suggestions).
+nonisolated struct CreatePollOptionRequest: Codable {
+    let imdbID: String
+    let title: String
+    let year: String?
+    let poster: String?
+}
+
+nonisolated struct CreatePollRequest: Codable {
+    let question: String?
+    let closesAt: Date
+    let eventAt: Date
+    let options: [CreatePollOptionRequest]
+}
+
+nonisolated struct VotePollRequest: Codable {
+    let optionID: UUID
+}
+
 // MARK: - Taste match & Wrapped
 
 nonisolated struct TasteMatchDTO: Codable, Hashable {
@@ -1140,5 +1228,83 @@ nonisolated struct FeedSection: Codable, Identifiable, Hashable {
 
 nonisolated struct FeedResponse: Codable {
     let sections: [FeedSection]
+}
+
+// MARK: - The Daily Buff (daily movie guessing game)
+
+nonisolated struct GameClueDTO: Codable, Hashable {
+    let type: String      // "emoji_genre" | "year" | "plot" | "cast" | "director_lead" | "poster"
+    let label: String     // display label comes from the server
+    let text: String?
+    let imageURL: String?
+
+    var imageURLValue: URL? {
+        guard let imageURL, !imageURL.isEmpty else { return nil }
+        return URL(string: imageURL)
+    }
+}
+
+nonisolated struct GameGuessDTO: Codable, Hashable {
+    let imdbID: String
+    let title: String
+    let correct: Bool
+}
+
+nonisolated struct GameAnswerDTO: Codable, Hashable {
+    let imdbID: String
+    let title: String
+    let year: String?
+    let poster: String?
+
+    var posterURL: URL? {
+        guard let poster, poster != "N/A" else { return nil }
+        return URL(string: poster)
+    }
+
+    var summary: MovieSummary {
+        MovieSummary(title: title, year: year, imdbID: imdbID, type: nil, poster: poster)
+    }
+}
+
+nonisolated struct GameStatsDTO: Codable, Hashable {
+    let played: Int
+    let won: Int
+    let maxStreak: Int
+    /// Six ints — wins by number of attempts used (index 0 = won in 1).
+    let distribution: [Int]
+}
+
+nonisolated struct GameStateDTO: Codable, Hashable {
+    let date: String      // "yyyy-MM-dd"
+    let number: Int
+    let status: String    // "playing" | "won" | "lost"
+    let attemptsLeft: Int
+    let guesses: [GameGuessDTO]
+    let clues: [GameClueDTO]
+    /// Present only once the game is finished.
+    let answer: GameAnswerDTO?
+    let streak: Int
+    let stats: GameStatsDTO
+
+    var isFinished: Bool { status != "playing" }
+    var won: Bool { status == "won" }
+    var attemptsUsed: Int { guesses.count }
+}
+
+nonisolated struct GameFriendResultDTO: Codable, Identifiable, Hashable {
+    let user: UserDTO
+    let attempts: Int
+    let won: Bool
+
+    var id: UUID { user.id }
+}
+
+nonisolated struct GameArchiveEntryDTO: Codable, Identifiable, Hashable {
+    let date: String      // "yyyy-MM-dd"
+    let number: Int
+    let status: String    // "won" | "lost" | "unplayed"
+    let attempts: Int?
+
+    var id: String { date }
 }
 

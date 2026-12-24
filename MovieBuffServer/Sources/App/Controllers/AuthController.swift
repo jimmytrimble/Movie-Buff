@@ -44,6 +44,67 @@ struct AuthController: RouteCollection {
         tokenProtected.post("logout", use: logout)
         tokenProtected.patch("me", use: updateProfile)
         tokenProtected.delete("me", use: deleteAccount)
+
+        // Invite loop: the caller's shareable code + reward progress (top-level
+        // /me/referral, outside the /auth prefix).
+        routes
+            .grouped(UserToken.authenticator(), User.guardMiddleware())
+            .get("me", "referral", use: referralInfo)
+    }
+
+    // MARK: - Referrals
+
+    /// Days of premium granted to each side of a successful referral.
+    static let referralRewardDays = 7
+    /// Rewards one inviter can earn (the new user's grant is never capped).
+    static let referralMaxRewards = 5
+    /// Unambiguous uppercase alphabet: no 0/O or 1/I.
+    private static let referralAlphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+
+    private static func generateReferralCode() -> String {
+        String((0..<6).compactMap { _ in referralAlphabet.randomElement() })
+    }
+
+    /// Lazily creates (and persists) the caller's unique invite code.
+    @Sendable
+    func referralInfo(req: Request) async throws -> ReferralInfoResponse {
+        let user = try req.auth.require(User.self)
+
+        if user.referralCode == nil {
+            // Retry on the (unlikely) unique-index collision.
+            for _ in 0..<8 where user.referralCode == nil {
+                let candidate = Self.generateReferralCode()
+                let taken = try await User.query(on: req.db)
+                    .filter(\.$referralCode == candidate)
+                    .count() > 0
+                guard !taken else { continue }
+                user.referralCode = candidate
+                do {
+                    try await user.save(on: req.db)
+                } catch where isConstraintViolation(error) {
+                    user.referralCode = nil   // lost the race — try another code
+                }
+            }
+        }
+        guard let code = user.referralCode else {
+            throw Abort(.internalServerError, reason: "We couldn't create your invite code — please try again.")
+        }
+        return ReferralInfoResponse(
+            code: code,
+            rewardDays: Self.referralRewardDays,
+            redeemedCount: user.referralRewardsGranted ?? 0,
+            maxRewards: Self.referralMaxRewards
+        )
+    }
+
+    /// Extends premium by `days` from max(now, current expiry). Never clobbers
+    /// Apple/founder provider metadata — for those the expiry just moves out.
+    private static func grantReferralPremium(to user: User, days: Int) {
+        let base = max(Date(), user.subscriptionExpiresAt ?? .distantPast)
+        user.subscriptionExpiresAt = base.addingTimeInterval(TimeInterval(days) * 24 * 60 * 60)
+        if user.subscriptionProvider == nil || user.subscriptionProvider == "referral" {
+            user.subscriptionProvider = "referral"
+        }
     }
 
     /// Permanently deletes the signed-in user's account and all their data.
@@ -109,7 +170,39 @@ struct AuthController: RouteCollection {
                 ?? Date().addingTimeInterval(100 * 365 * 24 * 60 * 60)
         }
 
+        // Invite loop: applied AFTER the founder check so a founder's lifetime
+        // grant is never replaced by a 7-day one. Invalid/unknown codes are
+        // ignored silently — a bad code must never fail registration.
+        var inviter: User?
+        if let raw = body.referralCode?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty {
+            let code = raw.uppercased()
+            if let found = try await User.query(on: req.db)
+                .filter(\.$referralCode == code)
+                .first() {
+                inviter = found
+                user.referredBy = found.id
+                if user.subscriptionProvider != "founder" {
+                    Self.grantReferralPremium(to: user, days: Self.referralRewardDays)
+                }
+            } else {
+                req.logger.info("Registration carried an unknown referral code — ignoring it.")
+            }
+        }
+
         try await user.save(on: req.db)
+
+        // Reward the inviter (+7 days), capped at `referralMaxRewards` redemptions.
+        // Best-effort: a failure here never breaks the new user's signup.
+        if let inviter, (inviter.referralRewardsGranted ?? 0) < Self.referralMaxRewards {
+            Self.grantReferralPremium(to: inviter, days: Self.referralRewardDays)
+            inviter.referralRewardsGranted = (inviter.referralRewardsGranted ?? 0) + 1
+            do {
+                try await inviter.save(on: req.db)
+            } catch {
+                req.logger.warning("Couldn't grant referral reward to inviter: \(error)")
+            }
+        }
 
         let token = try user.generateToken()
         try await token.save(on: req.db)

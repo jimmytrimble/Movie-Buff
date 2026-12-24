@@ -210,11 +210,11 @@ struct AuthService {
 
     init(client: APIClient = .shared) { self.client = client }
 
-    func register(email: String, password: String, displayName: String, name: String?, interests: [String]?) async throws -> AuthResponse {
+    func register(email: String, password: String, displayName: String, name: String?, interests: [String]?, referralCode: String? = nil) async throws -> AuthResponse {
         try await client.request(
             path: "/auth/register",
             method: "POST",
-            body: RegisterRequest(email: email, password: password, displayName: displayName, name: name, interests: interests)
+            body: RegisterRequest(email: email, password: password, displayName: displayName, name: name, interests: interests, referralCode: referralCode)
         )
     }
 
@@ -601,7 +601,8 @@ struct ReelsService {
     let client: APIClient
     init(client: APIClient = .shared) { self.client = client }
 
-    func feed(page: Int = 1) async throws -> [ReelEntry] {
+    /// One page of the trailer feed plus whether the free daily cap was hit.
+    func feed(page: Int = 1) async throws -> ReelsFeedResponse {
         try await client.request(
             path: "/reels",
             query: [URLQueryItem(name: "page", value: String(page))],
@@ -656,6 +657,16 @@ struct PeopleService {
             authorized: true
         )
         return response.results
+    }
+}
+
+/// Invite-a-friend referral info (`GET /me/referral`).
+struct ReferralService {
+    let client: APIClient
+    init(client: APIClient = .shared) { self.client = client }
+
+    func myReferral() async throws -> ReferralDTO {
+        try await client.request(path: "/me/referral", authorized: true)
     }
 }
 
@@ -1135,6 +1146,65 @@ final class CommunityService {
         )
     }
 
+    // MARK: Weekly polls
+
+    /// The community's current poll — nil when none is running (server 404s).
+    func currentPoll(_ communityID: UUID) async throws -> PollDTO? {
+        do {
+            return try await client.request(
+                path: "/communities/\(communityID.uuidString)/polls/current",
+                authorized: true
+            )
+        } catch let error as APIError {
+            // 404 means "no poll this week" — not an error.
+            if case .server(let status, _) = error, status == 404 { return nil }
+            throw error
+        }
+    }
+
+    /// Mod/owner only (server-checked).
+    func createPoll(_ communityID: UUID, question: String?, closesAt: Date,
+                    eventAt: Date, options: [CreatePollOptionRequest]) async throws -> PollDTO {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/polls",
+            method: "POST",
+            body: CreatePollRequest(question: question, closesAt: closesAt,
+                                    eventAt: eventAt, options: options),
+            authorized: true
+        )
+    }
+
+    /// Any member can suggest a movie. The response body is intentionally ignored
+    /// (the contract allows either the poll or the option) — callers re-fetch
+    /// the current poll afterwards.
+    func addPollOption(_ communityID: UUID, pollID: UUID, option: CreatePollOptionRequest) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/communities/\(communityID.uuidString)/polls/\(pollID.uuidString)/options",
+            method: "POST",
+            body: option,
+            authorized: true
+        )
+    }
+
+    /// Cast (or change) the caller's vote. Callers re-fetch the poll after.
+    func votePoll(_ communityID: UUID, pollID: UUID, optionID: UUID) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/communities/\(communityID.uuidString)/polls/\(pollID.uuidString)/vote",
+            method: "POST",
+            body: VotePollRequest(optionID: optionID),
+            authorized: true
+        )
+    }
+
+    /// Cancel the poll (creator/mods).
+    func cancelPoll(_ communityID: UUID, pollID: UUID) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/communities/\(communityID.uuidString)/polls/\(pollID.uuidString)",
+            method: "DELETE",
+            authorized: true
+        )
+    }
+
     // MARK: Premiere Nights
 
     func listEvents(_ communityID: UUID) async throws -> [CommunityEventDTO] {
@@ -1259,5 +1329,52 @@ struct NotificationService {
         let _: EmptyResponse = try await client.request(
             path: "/me/notifications/read-all", method: "POST", authorized: true
         )
+    }
+}
+
+// MARK: - The Daily Buff (daily movie guessing game)
+
+nonisolated private struct GameGuessRequest: Encodable {
+    let imdbID: String
+    let title: String
+    let date: String?
+}
+
+struct GameService {
+    let client: APIClient
+
+    init(client: APIClient = .shared) { self.client = client }
+
+    /// Today's puzzle state — or a past day's when `date` ("yyyy-MM-dd") is given.
+    /// Past dates are a premium perk; the server answers 402 for free users.
+    /// A 503 means today's puzzle is still being generated.
+    func today(date: String? = nil) async throws -> GameStateDTO {
+        try await client.request(
+            path: "/game/today",
+            query: date.map { [URLQueryItem(name: "date", value: $0)] } ?? [],
+            authorized: true
+        )
+    }
+
+    func guess(imdbID: String, title: String, date: String? = nil) async throws -> GameStateDTO {
+        try await client.request(
+            path: "/game/guess",
+            method: "POST",
+            body: GameGuessRequest(imdbID: imdbID, title: title, date: date),
+            authorized: true
+        )
+    }
+
+    func friends(date: String? = nil) async throws -> [GameFriendResultDTO] {
+        try await client.request(
+            path: "/game/friends",
+            query: date.map { [URLQueryItem(name: "date", value: $0)] } ?? [],
+            authorized: true
+        )
+    }
+
+    /// Premium: the full back catalog, newest first. 402 for free/lapsed users.
+    func archive() async throws -> [GameArchiveEntryDTO] {
+        try await client.request(path: "/game/archive", authorized: true)
     }
 }

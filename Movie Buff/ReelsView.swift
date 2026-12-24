@@ -12,6 +12,9 @@ struct ReelDetailRoute: Identifiable, Hashable {
 }
 
 struct ReelsView: View {
+    @Environment(AuthStore.self) private var auth
+    @Environment(SubscriptionStore.self) private var subscriptions
+
     @State private var reels: [ReelEntry] = []
     @State private var page: Int = 1
     @State private var hasMore: Bool = true
@@ -20,12 +23,18 @@ struct ReelsView: View {
     @State private var errorMessage: String?
     @State private var activeID: String?
     @State private var isMuted: Bool = true
+    /// Server says the free daily cap (10/day) is spent. Premium never sees this.
+    @State private var dailyLimitReached = false
+    @State private var showingPaywall = false
     /// Movie pushed from a card's "See details" button.
     @State private var detailRoute: ReelDetailRoute?
     /// Feed-level saved/watched/rating state, fetched once and shared by every card.
     @State private var engagement = ReelEngagementStore()
 
     private let service = ReelsService()
+
+    /// Free users who hit the cap get one last full-height card: the upsell.
+    private var showsLimitCard: Bool { dailyLimitReached && !auth.isPremium }
 
     var body: some View {
         ZStack {
@@ -34,6 +43,9 @@ struct ReelsView: View {
             if reels.isEmpty {
                 if isLoading {
                     ProgressView().tint(Theme.textSecondary)
+                } else if showsLimitCard {
+                    // Cap already spent before anything loaded — straight to the upsell.
+                    ReelsLimitUpsellCard { showingPaywall = true }
                 } else if let errorMessage {
                     RetryErrorView(message: errorMessage) { Task { await loadFirstPage() } }
                 } else {
@@ -42,6 +54,11 @@ struct ReelsView: View {
             } else {
                 pager
             }
+        }
+        .sheet(isPresented: $showingPaywall) {
+            PaywallView(reason: "Premium is unlimited — keep the trailers coming.")
+                .environment(auth)
+                .environment(subscriptions)
         }
         .ignoresSafeArea(.container, edges: .top)
         .navigationBarHidden(true)
@@ -89,6 +106,17 @@ struct ReelsView: View {
                         }
                     }
                 }
+                if showsLimitCard {
+                    // One final full-height page after the last reel: the upsell.
+                    ReelsLimitUpsellCard { showingPaywall = true }
+                        .containerRelativeFrame(.vertical)
+                        .scrollTransition(axis: .vertical) { content, phase in
+                            content
+                                .opacity(phase.isIdentity ? 1 : 0.65)
+                                .scaleEffect(phase.isIdentity ? 1 : 0.94)
+                        }
+                        .id(ReelsLimitUpsellCard.pagerID)
+                }
                 if isLoadingMore {
                     ProgressView().tint(Theme.textSecondary).padding(24)
                 }
@@ -129,10 +157,11 @@ struct ReelsView: View {
         errorMessage = nil
         defer { isLoading = false }
         do {
-            let fresh = try await service.feed(page: 1)
-            reels = fresh.filter { $0.youtubeID != nil }
+            let response = try await service.feed(page: 1)
+            reels = response.reels.filter { $0.youtubeID != nil }
             page = 1
-            hasMore = !fresh.isEmpty
+            dailyLimitReached = response.dailyLimitReached
+            hasMore = !response.reels.isEmpty && !response.dailyLimitReached
             activeID = reels.first?.imdbID
         } catch {
             errorMessage = UserError.friendly(error)
@@ -144,17 +173,69 @@ struct ReelsView: View {
         isLoadingMore = true
         defer { isLoadingMore = false }
         do {
-            let next = try await service.feed(page: page + 1)
-            let filtered = next.filter { $0.youtubeID != nil }
+            let response = try await service.feed(page: page + 1)
+            let filtered = response.reels.filter { $0.youtubeID != nil }
             let existing = Set(reels.map(\.imdbID))
             let deduped = filtered.filter { !existing.contains($0.imdbID) }
             reels.append(contentsOf: deduped)
             page += 1
-            // Only a genuinely empty server page ends the feed; a page that was
-            // entirely filtered/deduped just tries the next page later.
-            if next.isEmpty { hasMore = false }
+            dailyLimitReached = response.dailyLimitReached
+            // The feed ends on a genuinely empty server page or the daily cap;
+            // a page that was entirely filtered/deduped just tries again later.
+            if response.reels.isEmpty || response.dailyLimitReached { hasMore = false }
         } catch {
             // Transient failure: keep hasMore so a later scroll retries.
+        }
+    }
+}
+
+// MARK: - Daily-cap upsell card
+
+/// The last "page" of a capped free feed: today's free Reels are spent — go unlimited.
+private struct ReelsLimitUpsellCard: View {
+    /// Stable pager identity so `scrollPosition(id:)` can land on the card.
+    static let pagerID = "mb-reels-limit-card"
+
+    let onGoUnlimited: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black
+            VStack(spacing: 18) {
+                ZStack {
+                    Circle()
+                        .fill(Theme.accentGradient)
+                        .frame(width: 92, height: 92)
+                        .shadow(color: Theme.gold.opacity(0.45), radius: 18, y: 5)
+                    Image(systemName: "sparkles.tv.fill")
+                        .font(.system(size: 38, weight: .bold))
+                        .foregroundStyle(Theme.onAccent)
+                }
+                Text("That's today's free Reels")
+                    .font(.title3.weight(.black))
+                    .foregroundStyle(Theme.textPrimary)
+                    .multilineTextAlignment(.center)
+                Text("Premium is unlimited — keep the trailers coming.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 44)
+                Button(action: onGoUnlimited) {
+                    Text("Go Unlimited")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(Theme.accentGradient,
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .foregroundStyle(Theme.onAccent)
+                }
+                .buttonStyle(PressableButtonStyle())
+                .padding(.horizontal, 44)
+                .padding(.top, 4)
+                Text("Fresh picks land every day at midnight.")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.textTertiary)
+            }
         }
     }
 }

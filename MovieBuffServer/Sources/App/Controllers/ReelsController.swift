@@ -2,15 +2,20 @@ import Vapor
 import Fluent
 
 struct ReelsController: RouteCollection {
+    /// Reels a free user may watch per UTC day. Premium = unlimited.
+    static let freeDailyLimit = 10
+
     func boot(routes: any RoutesBuilder) throws {
-        let premium = routes
-            .grouped(UserToken.authenticator(), User.guardMiddleware(), PremiumMiddleware())
+        // Free for every signed-in user; the feed itself enforces a daily cap
+        // for non-premium accounts.
+        let reels = routes
+            .grouped(UserToken.authenticator(), User.guardMiddleware())
             .grouped("reels")
 
-        premium.get(use: feed)
-        premium.get("ratings", use: ratings)
-        premium.post(":imdbID", "rate", use: rate)
-        premium.delete(":imdbID", "rate", use: unrate)
+        reels.get(use: feed)
+        reels.get("ratings", use: ratings)
+        reels.post(":imdbID", "rate", use: rate)
+        reels.delete(":imdbID", "rate", use: unrate)
     }
 
     /// All of the current user's trailer ratings, so the client can restore the
@@ -26,12 +31,47 @@ struct ReelsController: RouteCollection {
     }
 
     @Sendable
-    func feed(req: Request) async throws -> [ReelEntry] {
+    func feed(req: Request) async throws -> ReelsFeedResponse {
         let user = try req.auth.require(User.self)
         let userID = try user.requireID()
         let page = max(req.query[Int.self, at: "page"] ?? 1, 1)
 
-        return try await buildFeed(userID: userID, page: page, on: req)
+        // Premium: unlimited, no bookkeeping.
+        if user.isPremium {
+            let reels = try await buildFeed(userID: userID, page: page, on: req)
+            return ReelsFeedResponse(reels: reels, dailyLimitReached: false)
+        }
+
+        // Free: at most `freeDailyLimit` reels per UTC day. The stored date
+        // resets the counter when it isn't today anymore.
+        let today = Self.utcDayString(for: Date())
+        let usedToday = user.reelsQuotaDate == today ? (user.reelsQuotaCount ?? 0) : 0
+        let remaining = Self.freeDailyLimit - usedToday
+        guard remaining > 0 else {
+            return ReelsFeedResponse(reels: [], dailyLimitReached: true)
+        }
+
+        var reels = try await buildFeed(userID: userID, page: page, on: req)
+        if reels.count > remaining {
+            reels = Array(reels.prefix(remaining))
+        }
+
+        user.reelsQuotaDate = today
+        user.reelsQuotaCount = usedToday + reels.count
+        try await user.save(on: req.db)
+
+        return ReelsFeedResponse(
+            reels: reels,
+            dailyLimitReached: usedToday + reels.count >= Self.freeDailyLimit
+        )
+    }
+
+    /// UTC calendar day ("yyyy-MM-dd") — the reels quota window.
+    private static func utcDayString(for date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
     /// Record (or update) a thumbs-up/down on a trailer. Upserts so re-rating the

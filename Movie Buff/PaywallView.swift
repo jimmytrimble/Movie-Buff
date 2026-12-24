@@ -89,11 +89,13 @@ struct PaywallView: View {
 
     private var features: some View {
         VStack(alignment: .leading, spacing: 14) {
-            featureRow(icon: "popcorn.fill", title: "Watch Parties", subtitle: "Swipe with up to 8 friends until you all agree on a movie.")
-            featureRow(icon: "play.house.fill", title: "Reels", subtitle: "Discover new trailers, one swipe at a time.")
-            featureRow(icon: "person.2.fill", title: "Friends & sharing", subtitle: "Trade recs and message your movie crew.")
-            featureRow(icon: "bookmark.fill", title: "Saved list", subtitle: "Keep every movie you want to watch in sync.")
-            featureRow(icon: "bubble.left.and.bubble.right.fill", title: "Comments", subtitle: "Join the conversation on every movie.")
+            featureRow(icon: "popcorn.fill", title: "Watch Parties & Tonight picks", subtitle: "Swipe with up to 8 friends until you match.")
+            featureRow(icon: "sparkles", title: "Find — AI movie search", subtitle: "Describe a mood or half-remembered plot; we find the title.")
+            featureRow(icon: "square.and.arrow.down.fill", title: "Save from any app", subtitle: "Share a post from anywhere and we'll add the movie to your list.")
+            featureRow(icon: "bubble.left.and.bubble.right.fill", title: "Messages", subtitle: "DM your movie crew.")
+            featureRow(icon: "mic.fill", title: "Audio rooms & premiere lobbies", subtitle: "Talk live before, during, and after the watch.")
+            featureRow(icon: "film.stack.fill", title: "Unlimited Reels", subtitle: "Free gets 10/day — Premium never runs out of trailers.")
+            featureRow(icon: "rectangle.stack.badge.person.crop.fill", title: "Unlimited communities + shared lists", subtitle: "Join everything, and build lists together with friends.")
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)

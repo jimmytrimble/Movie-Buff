@@ -34,6 +34,9 @@ struct PublicProfileView: View {
 
     @State private var chatTarget: ProfileChatRoute?
     @State private var showPaywall = false
+    @State private var paywallReason = "Messaging friends is a Premium feature."
+    /// Pushed when the (premium) shared-list entry is tapped.
+    @State private var sharedListTarget: SharedListRoute?
     @State private var requestSent = false
     @State private var showingWatchParty = false
     @State private var activeParty: ProfilePartyRoute?
@@ -113,7 +116,7 @@ struct PublicProfileView: View {
         .navigationDestination(item: $chatTarget) { route in
             ChatView(otherUser: route.user)
         }
-        .navigationDestination(for: SharedListRoute.self) { route in
+        .navigationDestination(item: $sharedListTarget) { route in
             SharedWatchlistView(friendID: route.friendID, friendName: route.friendName)
         }
         .navigationDestination(item: $activeParty) { route in
@@ -122,7 +125,7 @@ struct PublicProfileView: View {
             }
         }
         .sheet(isPresented: $showPaywall) {
-            PaywallView(reason: "Messaging friends is a Premium feature.")
+            PaywallView(reason: paywallReason)
                 .environment(auth)
                 .environment(subscriptions)
         }
@@ -192,8 +195,12 @@ struct PublicProfileView: View {
             if profile.isFriend {
                 VStack(spacing: 10) {
                     Button {
-                        if auth.isPremium { chatTarget = ProfileChatRoute(user: profile.user) }
-                        else { showPaywall = true }
+                        if auth.isPremium {
+                            chatTarget = ProfileChatRoute(user: profile.user)
+                        } else {
+                            paywallReason = "Messaging friends is a Premium feature."
+                            showPaywall = true
+                        }
                     } label: {
                         Label("Message", systemImage: "bubble.left.and.bubble.right.fill")
                             .font(.headline)
@@ -222,10 +229,17 @@ struct PublicProfileView: View {
                             .buttonStyle(.plain)
                         }
 
-                        NavigationLink(value: SharedListRoute(
-                            friendID: profile.user.id,
-                            friendName: profile.user.displayLabel
-                        )) {
+                        Button {
+                            if auth.isPremium {
+                                sharedListTarget = SharedListRoute(
+                                    friendID: profile.user.id,
+                                    friendName: profile.user.displayLabel
+                                )
+                            } else {
+                                paywallReason = "Shared lists are a Premium feature."
+                                showPaywall = true
+                            }
+                        } label: {
                             Label("Our List", systemImage: "rectangle.stack.badge.person.crop")
                                 .font(.subheadline.weight(.semibold))
                                 .frame(maxWidth: .infinity)

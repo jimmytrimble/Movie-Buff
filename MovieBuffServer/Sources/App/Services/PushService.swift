@@ -186,6 +186,56 @@ enum PushService {
         }
     }
 
+    struct EngagementPayload: Codable {
+        let type: String        // "tonight" | "community_digest"
+    }
+
+    /// Friday-evening "Tonight picks are ready" nudge (premium users).
+    /// Application-scoped: sent from the engagement scheduler, no Request.
+    static func sendTonight(recipientID: User.IDValue, on app: Application) async {
+        await sendGeneric(
+            to: recipientID,
+            title: "Movie night? 🍿",
+            subtitle: nil,
+            body: "Your Tonight picks are ready — find something everyone will love.",
+            payload: EngagementPayload(type: "tonight"),
+            on: app
+        )
+    }
+
+    /// "You have N new updates" digest for unread in-app notifications.
+    /// Application-scoped: sent from the engagement scheduler, no Request.
+    static func sendCommunityDigest(recipientID: User.IDValue, unreadCount: Int, on app: Application) async {
+        let plural = unreadCount == 1 ? "" : "s"
+        await sendGeneric(
+            to: recipientID,
+            title: "Movie Buff",
+            subtitle: nil,
+            body: "You have \(unreadCount) new update\(plural) waiting for you.",
+            payload: EngagementPayload(type: "community_digest"),
+            on: app
+        )
+    }
+
+    /// A community poll closed and the winner's premiere night is on the books.
+    /// Application-scoped: sent from the poll scheduler, no Request.
+    static func sendPollResult(
+        recipientID: User.IDValue,
+        communityID: UUID,
+        communityName: String,
+        movieTitle: String,
+        on app: Application
+    ) async {
+        await sendGeneric(
+            to: recipientID,
+            title: communityName,
+            subtitle: nil,
+            body: "The votes are in — \(movieTitle) won! Premiere night is scheduled. 🍿",
+            payload: CommunityPayload(type: "community_poll_result", communityID: communityID.uuidString),
+            on: app
+        )
+    }
+
     static func sendMessageNotification(
         recipientID: User.IDValue,
         senderID: User.IDValue,
@@ -300,6 +350,48 @@ enum PushService {
                 try? await token.delete(on: req.db)
             } catch {
                 req.logger.warning("Push send failed: \(error)")
+            }
+        }
+    }
+
+    /// Application-scoped twin of the Request-based `sendGeneric` for background
+    /// jobs (schedulers) that have no Request. Same best-effort semantics.
+    private static func sendGeneric<P: Codable & Sendable>(
+        to recipientID: User.IDValue,
+        title: String,
+        subtitle: String?,
+        body: String?,
+        payload: P,
+        on app: Application
+    ) async {
+        guard app.apnsConfigured,
+              let bundleID = Environment.get("APNS_BUNDLE_ID"), !bundleID.isEmpty else { return }
+        let tokens: [DeviceToken]
+        do {
+            tokens = try await DeviceToken.query(on: app.db)
+                .filter(\.$user.$id == recipientID)
+                .filter(\.$platform == DevicePlatform.ios.rawValue)
+                .all()
+        } catch { return }
+        for token in tokens {
+            let alert = APNSAlertNotification(
+                alert: APNSAlertNotificationContent(
+                    title: .raw(title),
+                    subtitle: subtitle.map { .raw($0) },
+                    body: body.map { .raw($0) }
+                ),
+                expiration: .immediately,
+                priority: .immediately,
+                topic: bundleID,
+                payload: payload,
+                sound: .default
+            )
+            do {
+                try await app.apns.client.sendAlertNotification(alert, deviceToken: token.token)
+            } catch let error as APNSError where error.reason == .badDeviceToken || error.reason == .unregistered {
+                try? await token.delete(on: app.db)
+            } catch {
+                app.logger.warning("Push send failed: \(error)")
             }
         }
     }

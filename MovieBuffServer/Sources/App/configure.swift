@@ -60,6 +60,12 @@ public func configure(_ app: Application) async throws {
     app.migrations.add(CreateCommunityBoard())
     app.migrations.add(EnhanceCommunityBoard())
     app.migrations.add(SeedOfficialCommunities())
+    app.migrations.add(AddReelsQuota())
+    app.migrations.add(CreateCommunityPoll())
+    app.migrations.add(AddReferral())
+    app.migrations.add(AddEngagementPushTracking())
+    app.migrations.add(CreateDailyGame())
+    app.migrations.add(SeedGamePool())
 
     // Always run pending migrations at boot. Fluent tracks which ones have already run,
     // so re-applying is a no-op — safe in production and lets Render deploys migrate
@@ -76,6 +82,7 @@ public func configure(_ app: Application) async throws {
     try configureAPNS(app)
     try routes(app)
     PremiereNightScheduler.start(app)
+    EngagementPushScheduler.start(app)
     DemoProfileSeeder.start(app)
 }
 
