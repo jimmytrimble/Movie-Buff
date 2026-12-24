@@ -656,24 +656,31 @@ struct MovieController: RouteCollection {
         _ = try req.auth.require(User.self)
         let body = try req.content.decode(IdentifyImageRequest.self)
 
-        guard let imageData = Data(base64Encoded: body.imageBase64, options: [.ignoreUnknownCharacters]),
-              !imageData.isEmpty else {
-            throw Abort(.badRequest, reason: "That image couldn't be read. Try sharing the post again.")
-        }
-        guard imageData.count <= 3_000_000 else {
-            throw Abort(.badRequest, reason: "That image is too large to analyze. Try sharing the post again.")
-        }
-        guard let mediaType = Self.imageMediaType(of: imageData) else {
-            throw Abort(.badRequest, reason: "Only JPEG and PNG stills can be analyzed.")
+        // `imagesBase64`, when present, is the complete ordered frame list
+        // (several frames sampled across one clip); `imageBase64` alone is the
+        // single-still form. Every frame is validated independently.
+        let base64Frames = body.imagesBase64.map { Array($0.prefix(3)) } ?? [body.imageBase64]
+        var frames: [ClaudeVisionService.Frame] = []
+        for base64 in base64Frames {
+            guard let imageData = Data(base64Encoded: base64, options: [.ignoreUnknownCharacters]),
+                  !imageData.isEmpty else {
+                throw Abort(.badRequest, reason: "That image couldn't be read. Try sharing the post again.")
+            }
+            guard imageData.count <= 3_000_000 else {
+                throw Abort(.badRequest, reason: "That image is too large to analyze. Try sharing the post again.")
+            }
+            guard let mediaType = Self.imageMediaType(of: imageData) else {
+                throw Abort(.badRequest, reason: "Only JPEG and PNG stills can be analyzed.")
+            }
+            frames.append(ClaudeVisionService.Frame(
+                base64: imageData.base64EncodedString(),
+                mediaType: mediaType
+            ))
         }
 
         let vision = try ClaudeVisionService.make(for: req)
         let caption = body.context.map { String($0.prefix(400)) }
-        let candidates = try await vision.identifyTitles(
-            imageBase64: imageData.base64EncodedString(),
-            mediaType: mediaType,
-            caption: caption
-        )
+        let candidates = try await vision.identifyTitles(frames: frames, caption: caption)
         guard !candidates.isEmpty else {
             return IdentifyImageResponse(matches: [], unmatched: [])
         }

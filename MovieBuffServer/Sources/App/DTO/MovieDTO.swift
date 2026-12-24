@@ -212,8 +212,13 @@ struct ExtractMoviesResponse: Content {
 
 /// Request for `/movies/identify` — a downscaled JPEG/PNG video still or
 /// screenshot (base64) plus optional surrounding caption text used as a hint.
+/// When the client has the actual video it sends several frames sampled
+/// across the clip in `imagesBase64` (the complete ordered list; `imageBase64`
+/// stays the first frame for wire compatibility) — more frames of the same
+/// clip identify a show far better than one.
 struct IdentifyImageRequest: Content {
     let imageBase64: String
+    let imagesBase64: [String]?
     let context: String?
 }
 

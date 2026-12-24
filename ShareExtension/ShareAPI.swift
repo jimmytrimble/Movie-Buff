@@ -132,13 +132,19 @@ struct ShareAPI {
         return try await post(path: "/movies/resolve", body: payload)
     }
 
-    /// Sends a downscaled video still / screenshot to the server, which asks a
-    /// vision model to identify the show and resolves candidates via OMDB,
-    /// keeping each candidate's confidence. The server answers 503 when
-    /// visual identification isn't configured — callers degrade gracefully.
-    func identifyImage(_ imageData: Data, context: String?) async throws -> IdentifyResponse {
+    /// Sends downscaled video stills / screenshots (one, or a few frames
+    /// sampled across the same clip) to the server, which asks a vision model
+    /// to identify the show and resolves candidates via OMDB, keeping each
+    /// candidate's confidence. `imageBase64` carries the first frame so older
+    /// servers keep working. The server answers 503 when visual identification
+    /// isn't configured — callers degrade gracefully.
+    func identifyImages(_ frames: [Data], context: String?) async throws -> IdentifyResponse {
+        guard let first = frames.first else {
+            throw ShareAPIError.server("No image to analyze.")
+        }
         let payload: [String: Any] = [
-            "imageBase64": imageData.base64EncodedString(),
+            "imageBase64": first.base64EncodedString(),
+            "imagesBase64": frames.prefix(3).map { $0.base64EncodedString() },
             "context": context as Any
         ]
         return try await post(path: "/movies/identify", body: payload)

@@ -62,6 +62,10 @@ final class ShareModel {
     /// True once identification ran — drives the "couldn't identify"
     /// messaging when it came up empty.
     private(set) var identifyAttempted = false
+    /// The server's friendly reason when the identification service failed
+    /// (not configured, busy, hiccup). Shown instead of the generic "couldn't
+    /// name the show" so a service problem never masquerades as an analysis.
+    private(set) var identifyFailureMessage: String?
 
     /// Adds an identified candidate unless it's already shown anywhere.
     private func appendCandidate(_ movie: ExtractedMovie, evidence: String) {
@@ -95,7 +99,7 @@ final class ShareModel {
 
         let input = await gatherSharedInput()
         let text = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let canIdentify = input.stillURL != nil || input.screenshot != nil || input.videoURL != nil
+        let canIdentify = input.stillImage != nil || input.screenshot != nil || input.videoURL != nil
 
         // The on-device extractor needs Apple Intelligence; server-side visual
         // identification doesn't, so only hard-stop when there's no image either.
@@ -186,7 +190,7 @@ final class ShareModel {
         if matches.isEmpty, visualGuesses.isEmpty, canIdentify {
             phase = .identifying
 
-            let stillData = await stillImageData(for: input)
+            let stillData = stillImageData(for: input)
             var frames: [CGImage] = []
             if let stillData, let cgImage = UIImage(data: stillData)?.cgImage {
                 frames = [cgImage]
@@ -197,11 +201,11 @@ final class ShareModel {
             if !frames.isEmpty {
                 identifyAttempted = true
 
-                // One downscaled JPEG for the (optional) server tier: the
-                // still itself, or the clip's first sampled frame (mid-clip,
-                // where the subject is usually on screen).
-                let serverData = stillData
-                    ?? Self.downscaledJPEG(from: UIImage(cgImage: frames[0]))
+                // Downscaled JPEGs for the (optional) server tier: the still
+                // itself, or up to 3 frames sampled across the clip — several
+                // frames of the same clip identify a show far better than one.
+                let serverFrames: [Data] = stillData.map { [$0] }
+                    ?? frames.prefix(3).compactMap { Self.downscaledJPEG(from: UIImage(cgImage: $0)) }
 
                 // Tier 1 — free, on-device, private, run over every sampled
                 // frame (deduped). Image prompting needs iOS 27; older
@@ -233,9 +237,9 @@ final class ShareModel {
                     // Tier 2 — server vision model, only when the free tiers
                     // couldn't identify it. A 503 ("not configured") or other
                     // hiccup degrades silently to whatever we have.
-                    if visualGuesses.isEmpty, let serverData {
+                    if visualGuesses.isEmpty, !serverFrames.isEmpty {
                         do {
-                            let identified = try await api.identifyImage(serverData, context: input.captionHint)
+                            let identified = try await api.identifyImages(serverFrames, context: input.captionHint)
                             let ranked = identified.matches.filter { $0.confidence == "high" }
                                 + identified.matches.filter { $0.confidence != "high" }
                             for match in ranked {
@@ -253,8 +257,8 @@ final class ShareModel {
                             switch error {
                             case .notSignedIn, .premiumRequired:
                                 throw error
-                            case .server:
-                                break
+                            case .server(let message):
+                                identifyFailureMessage = message
                             }
                         }
                     }
@@ -353,8 +357,10 @@ final class ShareModel {
     private struct SharedInput {
         /// Labeled text sections for on-device title extraction.
         var text: String = ""
-        /// The post's `og:image` — for video posts this is a frame of the video.
-        var stillURL: URL?
+        /// The post's `og:image`, downloaded — for video posts this is a frame
+        /// of the video. OCR'd during gathering (burned-in subtitles are the
+        /// best clue there is) and reused for visual identification.
+        var stillImage: UIImage?
         /// First shared image (screenshot), reused for visual identification.
         var screenshot: UIImage?
         /// Local file of the post's video — either shared directly or
@@ -379,6 +385,7 @@ final class ShareModel {
         var media: [String] = []
         var urls: [URL] = []
         var stillURL: URL?
+        var stillImage: UIImage?
         var screenshot: UIImage?
         var videoFileURL: URL?
 
@@ -456,6 +463,20 @@ final class ShareModel {
                     if !text.isEmpty { media.append(text) }
                 }
             }
+
+            // Download and OCR the post's still (the og:image video frame).
+            // Burned-in subtitles there — speaker tags like "[Chimney]" — are
+            // the single best free clue to an unnamed show, and screenshots
+            // already get this treatment. The image is kept for the visual
+            // identification tiers so it's only fetched once.
+            if let stillURL, stillImage == nil,
+               let data = await fetcher.imageData(from: stillURL),
+               let image = UIImage(data: data) {
+                stillImage = image
+                if let text = await recognizeText(in: image) {
+                    media.append(text)
+                }
+            }
         }
 
         var sections: [String] = []
@@ -473,7 +494,7 @@ final class ShareModel {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return SharedInput(
             text: sections.joined(separator: "\n\n"),
-            stillURL: stillURL,
+            stillImage: stillImage,
             screenshot: screenshot,
             videoURL: videoFileURL,
             captionHint: hint.isEmpty ? nil : String(hint.prefix(400))
@@ -481,13 +502,11 @@ final class ShareModel {
     }
 
     /// Produces the downscaled JPEG sent for visual identification: the post's
-    /// og:image still when available (the actual video frame), else the shared
-    /// screenshot itself.
-    private func stillImageData(for input: SharedInput) async -> Data? {
-        if let url = input.stillURL,
-           let data = await LinkMetadataFetcher().imageData(from: url),
-           let image = UIImage(data: data),
-           let jpeg = Self.downscaledJPEG(from: image) {
+    /// og:image still when available (already downloaded during gathering),
+    /// else the shared screenshot itself.
+    private func stillImageData(for input: SharedInput) -> Data? {
+        if let still = input.stillImage,
+           let jpeg = Self.downscaledJPEG(from: still) {
             return jpeg
         }
         if let screenshot = input.screenshot,
@@ -667,7 +686,7 @@ struct ShareRootView: View {
                 systemImage: model.identifyAttempted ? "questionmark.video" : "film",
                 title: model.identifyAttempted ? "Couldn't identify the title" : "No movies found",
                 subtitle: model.identifyAttempted
-                    ? "We couldn't confidently name the show in this post."
+                    ? (model.identifyFailureMessage ?? "We couldn't confidently name the show in this post.")
                     : "We couldn't spot any movies or shows in that post."
             )
         case .signInRequired:
@@ -710,7 +729,7 @@ struct ShareRootView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Couldn't identify the title")
                                 .font(.subheadline.weight(.semibold))
-                            Text("We couldn't confidently name the show in this post.")
+                            Text(model.identifyFailureMessage ?? "We couldn't confidently name the show in this post.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
