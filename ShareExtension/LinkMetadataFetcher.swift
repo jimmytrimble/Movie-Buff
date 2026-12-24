@@ -33,8 +33,9 @@ struct LinkMetadataFetcher {
     }
 
     /// The page's preview metadata, or nil when unreachable or the page
-    /// exposes nothing useful.
-    func preview(for url: URL) async -> LinkPreview? {
+    /// exposes nothing useful. `@concurrent` keeps the HTML parsing off the
+    /// caller's actor — social pages run to hundreds of kilobytes.
+    @concurrent func preview(for url: URL) async -> LinkPreview? {
         guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
             return nil
         }
@@ -47,11 +48,23 @@ struct LinkMetadataFetcher {
         // Meta tags live in <head>; half a megabyte is more than enough.
         let html = String(decoding: data.prefix(512_000), as: UTF8.self)
 
+        // ONE linear pass collects every meta tag; lookups after that are
+        // free. (Never regex the whole document per key: a lazy ".*?" probing
+        // for a key the page doesn't have backtracks catastrophically —
+        // a single miss on a real 512KB Threads page took minutes of CPU.)
+        let meta = Self.metaTags(in: html)
+        func firstMeta(_ keys: [String]) -> String? {
+            for key in keys {
+                if let value = meta[key], !value.isEmpty { return value }
+            }
+            return nil
+        }
+
         var pieces: [String] = []
-        if let title = Self.firstMeta(["og:title", "twitter:title"], in: html) {
+        if let title = firstMeta(["og:title", "twitter:title"]) {
             pieces.append(title)
         }
-        if let description = Self.firstMeta(["og:description", "twitter:description", "description"], in: html) {
+        if let description = firstMeta(["og:description", "twitter:description", "description"]) {
             pieces.append(description)
         }
         if pieces.isEmpty, let title = Self.titleTag(in: html) {
@@ -60,7 +73,7 @@ struct LinkMetadataFetcher {
         // Platforms write their own description of the image here (Threads/IG
         // generate alt text like "may be an image of 2 people and text that
         // says …") — free, often decisive signal for the extractor.
-        if let alt = Self.firstMeta(["og:image:alt", "twitter:image:alt"], in: html) {
+        if let alt = firstMeta(["og:image:alt", "twitter:image:alt"]) {
             pieces.append("Image description: " + alt)
         }
 
@@ -69,16 +82,16 @@ struct LinkMetadataFetcher {
             .joined(separator: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let imageURL = Self.firstMeta(["og:image", "og:image:url", "twitter:image"], in: html)
+        let imageURL = firstMeta(["og:image", "og:image:url", "twitter:image"])
             .map(Self.decodeEntities)
             .flatMap(URL.init(string:))
             .flatMap { $0.scheme?.lowercased() == "https" ? $0 : nil }
 
         // When `og:video:type` is present and says the URL is an embed page
         // (text/html), there is no file to download — skip it.
-        let videoType = Self.firstMeta(["og:video:type"], in: html)?.lowercased()
+        let videoType = firstMeta(["og:video:type"])?.lowercased()
         let videoURL = (videoType == nil || videoType?.hasPrefix("video/") == true)
-            ? Self.firstMeta(["og:video:secure_url", "og:video:url", "og:video", "twitter:player:stream"], in: html)
+            ? firstMeta(["og:video:secure_url", "og:video:url", "og:video", "twitter:player:stream"])
                 .map(Self.decodeEntities)
                 .flatMap(URL.init(string:))
                 .flatMap { $0.scheme?.lowercased() == "https" ? $0 : nil }
@@ -90,7 +103,7 @@ struct LinkMetadataFetcher {
 
     /// Downloads a preview image (the post's video still), capped at 8 MB so a
     /// hostile page can't balloon the extension's memory.
-    func imageData(from url: URL) async -> Data? {
+    @concurrent func imageData(from url: URL) async -> Data? {
         guard url.scheme?.lowercased() == "https",
               let (data, response) = try? await Self.session.data(from: url),
               let http = response as? HTTPURLResponse,
@@ -125,7 +138,7 @@ struct LinkMetadataFetcher {
     /// streamed to disk by URLSession itself (no per-byte work that could
     /// occupy the calling thread), and content-sniffed so an embed page
     /// served as "video" is rejected instead of handed to AVFoundation.
-    func downloadVideo(from url: URL) async -> URL? {
+    @concurrent func downloadVideo(from url: URL) async -> URL? {
         guard url.scheme?.lowercased() == "https" else { return nil }
 
         // Cheap HEAD first: bail before pulling a single body byte when the
@@ -187,29 +200,46 @@ struct LinkMetadataFetcher {
 
     // MARK: - HTML scraping
 
-    private static func firstMeta(_ keys: [String], in html: String) -> String? {
-        for key in keys {
-            if let value = metaContent(key, in: html), !value.isEmpty {
-                return value
-            }
-        }
-        return nil
-    }
+    /// All `<meta>` tags in one linear pass: `[^>]*` never crosses a tag
+    /// boundary and the attribute regex only ever runs on one short tag at a
+    /// time, so cost stays proportional to the page no matter how many keys
+    /// are looked up — or how many are absent. Handles attributes in either
+    /// order, single or double quotes. First occurrence of a key wins.
+    private static func metaTags(in html: String) -> [String: String] {
+        guard let tagRegex = try? NSRegularExpression(
+            pattern: "<meta\\b[^>]*>",
+            options: [.caseInsensitive]
+        ), let attrRegex = try? NSRegularExpression(
+            pattern: "(property|name|content)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')",
+            options: [.caseInsensitive]
+        ) else { return [:] }
 
-    /// Matches `<meta property="og:x" content="…">` with the attributes in
-    /// either order, single or double quotes.
-    private static func metaContent(_ key: String, in html: String) -> String? {
-        let escaped = NSRegularExpression.escapedPattern(for: key)
-        let patterns = [
-            "<meta[^>]+(?:property|name)\\s*=\\s*[\"']\(escaped)[\"'][^>]*?content\\s*=\\s*[\"'](.*?)[\"']",
-            "<meta[^>]+content\\s*=\\s*[\"'](.*?)[\"'][^>]*?(?:property|name)\\s*=\\s*[\"']\(escaped)[\"']"
-        ]
-        for pattern in patterns {
-            if let value = firstCapture(pattern, in: html) {
-                return value
+        var tags: [String: String] = [:]
+        let range = NSRange(html.startIndex..., in: html)
+        for match in tagRegex.matches(in: html, range: range) {
+            guard let tagRange = Range(match.range, in: html) else { continue }
+            let tag = String(html[tagRange])
+
+            var key: String?
+            var content: String?
+            let tagNSRange = NSRange(tag.startIndex..., in: tag)
+            for attribute in attrRegex.matches(in: tag, range: tagNSRange) {
+                guard let nameRange = Range(attribute.range(at: 1), in: tag) else { continue }
+                let valueRange = Range(attribute.range(at: 2), in: tag)
+                    ?? Range(attribute.range(at: 3), in: tag)
+                guard let valueRange else { continue }
+                let value = String(tag[valueRange])
+                if tag[nameRange].lowercased() == "content" {
+                    if content == nil { content = value }
+                } else if key == nil, !value.isEmpty {
+                    key = value.lowercased()
+                }
+            }
+            if let key, let content, tags[key] == nil {
+                tags[key] = content
             }
         }
-        return nil
+        return tags
     }
 
     private static func titleTag(in html: String) -> String? {
