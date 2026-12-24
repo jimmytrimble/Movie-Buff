@@ -21,9 +21,15 @@ struct LinkMetadataFetcher {
     /// What a shared link's social preview exposes: the caption text and, for
     /// video posts, the `og:image` — which platforms set to a frame of the
     /// video. That still is what lets the server identify an unnamed show.
+    /// Some platforms (TikTok especially) also expose the video file itself
+    /// via `og:video`, which unlocks full-clip analysis.
     struct LinkPreview {
         let text: String?
         let imageURL: URL?
+        /// A direct URL to the post's video file, when the page exposes one.
+        /// Best-effort: many platforms only expose an embed page here, which
+        /// the downloader's content sniffing rejects.
+        let videoURL: URL?
     }
 
     /// The page's preview metadata, or nil when unreachable or the page
@@ -51,6 +57,12 @@ struct LinkMetadataFetcher {
         if pieces.isEmpty, let title = Self.titleTag(in: html) {
             pieces.append(title)
         }
+        // Platforms write their own description of the image here (Threads/IG
+        // generate alt text like "may be an image of 2 people and text that
+        // says …") — free, often decisive signal for the extractor.
+        if let alt = Self.firstMeta(["og:image:alt", "twitter:image:alt"], in: html) {
+            pieces.append("Image description: " + alt)
+        }
 
         let joined = pieces
             .map(Self.decodeEntities)
@@ -62,8 +74,18 @@ struct LinkMetadataFetcher {
             .flatMap(URL.init(string:))
             .flatMap { $0.scheme?.lowercased() == "https" ? $0 : nil }
 
-        if joined.isEmpty && imageURL == nil { return nil }
-        return LinkPreview(text: joined.isEmpty ? nil : joined, imageURL: imageURL)
+        // When `og:video:type` is present and says the URL is an embed page
+        // (text/html), there is no file to download — skip it.
+        let videoType = Self.firstMeta(["og:video:type"], in: html)?.lowercased()
+        let videoURL = (videoType == nil || videoType?.hasPrefix("video/") == true)
+            ? Self.firstMeta(["og:video:secure_url", "og:video:url", "og:video", "twitter:player:stream"], in: html)
+                .map(Self.decodeEntities)
+                .flatMap(URL.init(string:))
+                .flatMap { $0.scheme?.lowercased() == "https" ? $0 : nil }
+            : nil
+
+        if joined.isEmpty && imageURL == nil && videoURL == nil { return nil }
+        return LinkPreview(text: joined.isEmpty ? nil : joined, imageURL: imageURL, videoURL: videoURL)
     }
 
     /// Downloads a preview image (the post's video still), capped at 8 MB so a
@@ -77,6 +99,90 @@ struct LinkMetadataFetcher {
             return nil
         }
         return data
+    }
+
+    // MARK: - Video download
+
+    /// Separate session for video files: same crawler UA, but a resource
+    /// timeout sized for a clip rather than an HTML page — and a hard bound
+    /// on how long the user can be kept waiting.
+    private static let videoSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 30
+        config.httpAdditionalHeaders = [
+            "User-Agent": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
+        ]
+        return URLSession(configuration: config)
+    }()
+
+    /// Hard cap on a downloaded clip — short social videos fit easily; anything
+    /// bigger isn't worth the user's data or the extension's memory budget.
+    private static let maxVideoBytes = 25_000_000
+
+    /// Downloads the post's video to a temp file so the whole clip can be
+    /// analyzed (frame OCR, subtitles) — size-checked up front via HEAD,
+    /// streamed to disk by URLSession itself (no per-byte work that could
+    /// occupy the calling thread), and content-sniffed so an embed page
+    /// served as "video" is rejected instead of handed to AVFoundation.
+    func downloadVideo(from url: URL) async -> URL? {
+        guard url.scheme?.lowercased() == "https" else { return nil }
+
+        // Cheap HEAD first: bail before pulling a single body byte when the
+        // file is missing, oversized, of unknown size, or not a media file.
+        var head = URLRequest(url: url)
+        head.httpMethod = "HEAD"
+        guard let (_, headResponse) = try? await Self.videoSession.data(for: head),
+              let headHTTP = headResponse as? HTTPURLResponse,
+              (200..<300).contains(headHTTP.statusCode),
+              headHTTP.expectedContentLength > 0,
+              headHTTP.expectedContentLength <= Int64(Self.maxVideoBytes) else { return nil }
+        if let type = headHTTP.value(forHTTPHeaderField: "Content-Type")?.lowercased(),
+           type.hasPrefix("text/") || type.contains("json") || type.contains("mpegurl") {
+            return nil
+        }
+
+        guard let (tempFile, response) = try? await Self.videoSession.download(from: url),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode) else { return nil }
+
+        // Re-verify what actually arrived: size within the cap, and a real
+        // MP4/QuickTime container at the front.
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: tempFile.path),
+              let size = attributes[.size] as? Int,
+              size > 12, size <= Self.maxVideoBytes,
+              let handle = try? FileHandle(forReadingFrom: tempFile) else {
+            try? FileManager.default.removeItem(at: tempFile)
+            return nil
+        }
+        let header = (try? handle.read(upToCount: 12)) ?? Data()
+        try? handle.close()
+        guard Self.looksLikeMP4(header) else {
+            try? FileManager.default.removeItem(at: tempFile)
+            return nil
+        }
+
+        // URLSession deletes its temp file when this call returns; move it
+        // somewhere ours.
+        let dest = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension("mp4")
+        guard (try? FileManager.default.moveItem(at: tempFile, to: dest)) != nil else {
+            try? FileManager.default.removeItem(at: tempFile)
+            return nil
+        }
+        return dest
+    }
+
+    /// MP4/QuickTime files start with a box whose type sits at bytes 4–7.
+    private static func looksLikeMP4(_ header: Data) -> Bool {
+        guard header.count >= 12 else { return false }
+        let marker = header.subdata(in: 4..<8)
+        let knownBoxes: Set<Data> = [
+            Data("ftyp".utf8), Data("moov".utf8), Data("mdat".utf8),
+            Data("wide".utf8), Data("free".utf8)
+        ]
+        return knownBoxes.contains(marker)
     }
 
     // MARK: - HTML scraping
@@ -126,8 +232,9 @@ struct LinkMetadataFetcher {
     /// Decodes the entities social sites actually emit in meta content:
     /// any numeric form (`&#064;`, `&#x2022;`) plus the common named ones.
     /// Threads encodes "@" and "•" numerically, so generic decoding matters
-    /// for the grounding check downstream.
-    private static func decodeEntities(_ string: String) -> String {
+    /// for the grounding check downstream. Shared with CharacterClueResolver
+    /// (Wikipedia snippets use the same entities).
+    static func decodeEntities(_ string: String) -> String {
         var out = string
 
         if let regex = try? NSRegularExpression(pattern: "&#(x[0-9a-fA-F]{1,6}|[0-9]{1,7});") {

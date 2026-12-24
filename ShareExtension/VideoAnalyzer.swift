@@ -14,21 +14,58 @@ import Speech
 /// whole analysis.
 struct VideoAnalyzer {
 
-    nonisolated func analyze(url: URL) async -> String {
+    /// `@concurrent` keeps all of this off the caller's actor: with
+    /// nonisolated(nonsending) as the default, a plain async method would run
+    /// the synchronous Vision/AVFoundation work on the MAIN actor when called
+    /// from the share UI's model — freezing the sheet.
+    /// Narration transcription is skippable: for videos downloaded from a
+    /// link's metadata it's the slowest step and on-screen text is the signal.
+    @concurrent func analyze(url: URL, transcribeNarration: Bool = true) async -> String {
         async let framesText = extractFrameText(from: url)
-        async let spokenText = transcribeAudio(from: url)
 
         var pieces: [String] = []
-        let frames = await framesText
-        if !frames.isEmpty { pieces.append(frames) }
-        let spoken = await spokenText
-        if !spoken.isEmpty { pieces.append("Narration: " + spoken) }
+        if transcribeNarration {
+            async let spokenText = transcribeAudio(from: url)
+            let frames = await framesText
+            if !frames.isEmpty { pieces.append(frames) }
+            let spoken = await spokenText
+            if !spoken.isEmpty { pieces.append("Narration: " + spoken) }
+        } else {
+            let frames = await framesText
+            if !frames.isEmpty { pieces.append(frames) }
+        }
         return pieces.joined(separator: "\n")
+    }
+
+    /// A few frames spread across the clip, for visual identification when the
+    /// text passes come up empty. Spread beats count: one clear close-up
+    /// mid-clip identifies a show better than ten frames of the same scene.
+    @concurrent func representativeFrames(from url: URL, maxCount: Int = 3) async -> [CGImage] {
+        let asset = AVURLAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
+        generator.maximumSize = CGSize(width: 1280, height: 1280)
+
+        guard let duration = try? await asset.load(.duration) else { return [] }
+        let seconds = CMTimeGetSeconds(duration)
+        guard seconds.isFinite, seconds > 0 else { return [] }
+
+        let fractions: [Double] = [0.5, 0.25, 0.75, 0.1, 0.9]
+        var frames: [CGImage] = []
+        for fraction in fractions.prefix(max(1, maxCount)) {
+            let time = CMTime(seconds: seconds * fraction, preferredTimescale: 600)
+            if let image = try? await generator.image(at: time).image {
+                frames.append(image)
+            }
+        }
+        return frames
     }
 
     // MARK: - Frame OCR
 
-    private nonisolated func extractFrameText(from url: URL) async -> String {
+    @concurrent private func extractFrameText(from url: URL) async -> String {
         let asset = AVURLAsset(url: url)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
@@ -74,10 +111,11 @@ struct VideoAnalyzer {
         return times.isEmpty ? [zero] : times
     }
 
-    /// On-device Vision text recognition for a single frame. Being a
-    /// `nonisolated async` function, it runs on the cooperative pool rather than
-    /// the main actor, so the synchronous (CPU-heavy) `perform` doesn't block UI.
-    nonisolated static func recognizeText(in cgImage: CGImage) async -> String? {
+    /// On-device Vision text recognition for a single frame. `@concurrent`
+    /// forces it onto the cooperative pool — nonisolated(nonsending) is the
+    /// target default, so without it the synchronous (CPU-heavy) `perform`
+    /// would run on whatever actor called it, including the main one.
+    @concurrent static func recognizeText(in cgImage: CGImage) async -> String? {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
@@ -113,6 +151,12 @@ struct VideoAnalyzer {
                 } else if error != nil {
                     oneShot.resume("")
                 }
+            }
+            // Watchdog: speech recognition can stall without ever delivering a
+            // final result or an error — never leave the share sheet hanging.
+            Task {
+                try? await Task.sleep(for: .seconds(30))
+                oneShot.resume("")
             }
         }
     }

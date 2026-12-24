@@ -121,7 +121,7 @@ struct TitleExtractor {
             let key = title.lowercased()
             guard seen.insert(key).inserted else { continue }
             let year = Self.validYear(guess.year)
-            if Self.text(clipped, containsTitle: title) {
+            if Self.text(clipped, containsTitle: title), Self.standsAlone(title, in: clipped) {
                 explicit.append(TitleGuess(title: title, year: year, isExplicit: true))
             } else if guesses.count < Self.maxGuesses {
                 guesses.append(TitleGuess(title: title, year: year, isExplicit: false))
@@ -134,11 +134,38 @@ struct TitleExtractor {
     /// Word-boundary containment on normalized text (lowercased, punctuation
     /// stripped), so "Anything But Ghosts!" in a caption grounds the title but a
     /// short title like "It" can't match inside another word.
-    private static func text(_ haystack: String, containsTitle title: String) -> Bool {
+    /// Shared with CharacterClueResolver (grounds titles against Wikipedia snippets).
+    static func text(_ haystack: String, containsTitle title: String) -> Bool {
         let hay = " " + normalized(haystack) + " "
         let needle = " " + normalized(title) + " "
         guard needle.trimmingCharacters(in: .whitespaces).count >= 2 else { return false }
         return hay.contains(needle)
+    }
+
+    /// Guards against the "Kids (1995) from 'Coolest Kids at School'" failure:
+    /// a single-word title only counts as *written in the post* when some
+    /// occurrence stands alone — i.e. isn't glued to neighboring capitalized
+    /// words (which means it's just part of a title-cased phrase). Multi-word
+    /// titles are distinctive enough to skip this check.
+    private static func standsAlone(_ title: String, in haystack: String) -> Bool {
+        guard !title.contains(" ") else { return true }
+        let tokens = haystack
+            .map { $0.isLetter || $0.isNumber ? $0 : " " }
+            .map(String.init)
+            .joined()
+            .split(separator: " ")
+            .map(String.init)
+        let target = title.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+        func isCapitalized(_ word: String) -> Bool {
+            word.first?.isUppercase == true
+        }
+        for (index, token) in tokens.enumerated()
+        where token.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil) == target {
+            let prevOK = index == 0 || !isCapitalized(tokens[index - 1])
+            let nextOK = index == tokens.count - 1 || !isCapitalized(tokens[index + 1])
+            if prevOK && nextOK { return true }
+        }
+        return false
     }
 
     private static func normalized(_ string: String) -> String {
