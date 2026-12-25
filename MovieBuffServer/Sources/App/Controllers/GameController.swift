@@ -2,10 +2,15 @@ import Vapor
 import Fluent
 import Foundation
 
-/// "The Daily Buff" — one global Wordle-style movie puzzle per UTC day.
-/// Six guesses; clue N unlocks after N−1 guesses (server-enforced by only
-/// ever serializing the unlocked prefix of the clue ladder).
+/// "The Daily Buff" — one global Hot & Cold movie puzzle per UTC day.
+/// Every guess gets a 0–100 closeness score with per-facet feedback (genre,
+/// era, director, cast, story), so players converge on the answer instead of
+/// shooting in the dark. Clue N still unlocks after N−1 guesses (first six);
+/// the run ends on an exact hit, a give-up, or the guess cap.
 struct GameController: RouteCollection {
+    /// Hot & Cold guess budget per puzzle (sanity cap, not a difficulty knob).
+    static let guessCap = 75
+
     func boot(routes: any RoutesBuilder) throws {
         let protected = routes.grouped(UserToken.authenticator(), User.guardMiddleware())
         let game = protected.grouped("game")
@@ -13,6 +18,7 @@ struct GameController: RouteCollection {
         // Free for every signed-in user (today's puzzle; past dates gate inline).
         game.get("today", use: today)
         game.post("guess", use: guess)
+        game.post("giveup", use: giveUp)
         game.get("friends", use: friends)
 
         // Premium: replay the whole archive.
@@ -80,8 +86,8 @@ struct GameController: RouteCollection {
             throw Abort(.conflict, reason: "You've already finished this one.")
         }
         var guesses = result.guesses
-        guard guesses.count < 6 else {
-            // Shouldn't happen (status flips at 6), but never allow a 7th guess.
+        guard guesses.count < Self.guessCap else {
+            // Shouldn't happen (status flips at the cap), but never exceed it.
             throw Abort(.conflict, reason: "You've already finished this one.")
         }
         if !imdbID.isEmpty, guesses.contains(where: { $0.imdbID.caseInsensitiveCompare(imdbID) == .orderedSame }) {
@@ -93,13 +99,102 @@ struct GameController: RouteCollection {
         let correct = (!imdbID.isEmpty && imdbID.caseInsensitiveCompare(puzzle.imdbID) == .orderedSame)
             || (!title.isEmpty && Self.normalizeTitle(title) == Self.normalizeTitle(puzzle.title))
 
-        guesses.append(GameGuess(imdbID: imdbID, title: title, correct: correct))
+        var guess = GameGuess(imdbID: imdbID, title: title, correct: correct)
+        if correct {
+            guess.score = 100
+            guess.band = "Bullseye"
+            guess.facets = []
+            guess.poster = puzzle.posterURL
+        } else {
+            await Self.heatScore(for: &guess, puzzle: puzzle, req: req)
+        }
+
+        guesses.append(guess)
         result.guesses = guesses
         result.attempts = guesses.count
-        result.status = correct ? "won" : (guesses.count >= 6 ? "lost" : "playing")
+        result.status = correct ? "won" : (guesses.count >= Self.guessCap ? "lost" : "playing")
         try await result.save(on: req.db)
 
         return try await Self.state(puzzle: puzzle, result: result, user: user, on: req.db)
+    }
+
+    /// Ends the run and reveals the answer. Hot & Cold has no natural loss —
+    /// this is the only way to see the answer without finding it.
+    @Sendable
+    func giveUp(req: Request) async throws -> GameStateDTO {
+        let user = try req.auth.require(User.self)
+        let userID = try user.requireID()
+        struct GiveUpRequest: Content { let date: String? }
+        let body = try? req.content.decode(GiveUpRequest.self)
+        let date = try Self.resolveDate(body?.date, for: user)
+        let puzzle = try await Self.puzzle(for: date, on: req)
+
+        let result: GameResult
+        if let existing = try await GameResult.query(on: req.db)
+            .filter(\.$user.$id == userID)
+            .filter(\.$puzzleDate == date)
+            .first() {
+            result = existing
+        } else {
+            result = GameResult(userID: userID, puzzleDate: date)
+        }
+        if result.status == "playing" {
+            result.status = "lost"
+            result.attempts = result.guesses.count
+            try await result.save(on: req.db)
+        }
+        return try await Self.state(puzzle: puzzle, result: result, user: user, on: req.db)
+    }
+
+    // MARK: - Hot & Cold scoring
+
+    /// Fills in score/band/facets/poster for a wrong guess. Failures never
+    /// fail the request — an unresolvable guess just scores "Unknown".
+    private static func heatScore(for guess: inout GameGuess, puzzle: DailyPuzzle, req: Request) async {
+        guard let detail = await resolveGuess(imdbID: guess.imdbID, title: guess.title, req: req) else {
+            guess.score = nil
+            guess.band = "Unknown"
+            guess.facets = []
+            return
+        }
+        guess.poster = (detail.poster == "N/A") ? nil : detail.poster
+
+        await ensureFacets(on: puzzle, req: req)
+        let answer = HeatScore.Answer(
+            genres: puzzle.genres,
+            year: puzzle.year,
+            director: puzzle.director,
+            actors: puzzle.actors,
+            plot: puzzle.plotRaw
+        )
+        let (score, band, facets) = HeatScore.evaluate(guess: HeatScore.Guess(detail: detail), answer: answer)
+        guess.score = score
+        guess.band = band
+        guess.facets = facets
+    }
+
+    /// Resolves the guessed title to an OMDB detail (cached). Prefers the
+    /// imdbID the search picker sent; falls back to a title search.
+    private static func resolveGuess(imdbID: String, title: String, req: Request) async -> OMDBMovieDetail? {
+        guard let omdb = try? OMDBService.make(for: req) else { return nil }
+        if !imdbID.isEmpty, let detail = try? await OMDBDetailCache.shared.detail(for: imdbID, using: omdb) {
+            return detail
+        }
+        guard !title.isEmpty, let search = try? await omdb.search(query: title),
+              let first = search.results.first else { return nil }
+        return try? await OMDBDetailCache.shared.detail(for: first.imdbID, using: omdb)
+    }
+
+    /// Puzzles minted before the Hot & Cold rework lack raw facets — backfill
+    /// them once from OMDB. Best-effort: scoring degrades gracefully without.
+    private static func ensureFacets(on puzzle: DailyPuzzle, req: Request) async {
+        guard puzzle.director == nil, puzzle.actors == nil, puzzle.plotRaw == nil else { return }
+        guard let omdb = try? OMDBService.make(for: req),
+              let detail = try? await omdb.detail(imdbID: puzzle.imdbID, plot: "short") else { return }
+        puzzle.director = clean(detail.director) ?? ""
+        puzzle.actors = clean(detail.actors) ?? ""
+        puzzle.plotRaw = clean(detail.plot) ?? ""
+        try? await puzzle.save(on: req.db)
     }
 
     /// The caller's accepted friends who FINISHED that date's puzzle.
@@ -320,7 +415,7 @@ struct GameController: RouteCollection {
             directorLeadClue = "Directed by \(safeDirector) · Starring \(safeLead)"
         }
 
-        return DailyPuzzle(
+        let puzzle = DailyPuzzle(
             date: date,
             number: number,
             imdbID: detail.imdbID,
@@ -333,6 +428,11 @@ struct GameController: RouteCollection {
             directorLeadClue: directorLeadClue,
             posterURL: clean(detail.poster)
         )
+        // Raw facets feed Hot & Cold scoring; they are never sent to clients.
+        puzzle.director = clean(detail.director) ?? ""
+        puzzle.actors = clean(detail.actors) ?? ""
+        puzzle.plotRaw = clean(detail.plot) ?? ""
+        return puzzle
     }
 
     /// OMDB uses the literal string "N/A" for missing fields.
@@ -406,10 +506,16 @@ struct GameController: RouteCollection {
             date: puzzle.date,
             number: puzzle.number,
             status: status,
-            attemptsLeft: max(0, 6 - guesses.count),
-            guesses: guesses.map { GameGuessDTO(imdbID: $0.imdbID, title: $0.title, correct: $0.correct) },
+            attemptsLeft: max(0, Self.guessCap - guesses.count),
+            guesses: guesses.map {
+                GameGuessDTO(
+                    imdbID: $0.imdbID, title: $0.title, correct: $0.correct,
+                    score: $0.score, band: $0.band, facets: $0.facets, poster: $0.poster
+                )
+            },
             clues: visibleClues,
             answer: answer,
+            guessCap: Self.guessCap,
             streak: streak,
             stats: stats
         )
@@ -427,9 +533,19 @@ struct GameController: RouteCollection {
         let finished = results.filter { $0.status == "won" || $0.status == "lost" }
         let wonResults = finished.filter { $0.status == "won" }
 
+        // Six buckets of guess counts: 1–3, 4–7, 8–12, 13–20, 21–35, 36+.
         var distribution = [Int](repeating: 0, count: 6)
-        for result in wonResults where (1...6).contains(result.attempts) {
-            distribution[result.attempts - 1] += 1
+        for result in wonResults where result.attempts >= 1 {
+            let bucket: Int
+            switch result.attempts {
+            case ...3: bucket = 0
+            case ...7: bucket = 1
+            case ...12: bucket = 2
+            case ...20: bucket = 3
+            case ...35: bucket = 4
+            default: bucket = 5
+            }
+            distribution[bucket] += 1
         }
 
         let wonDates = Set(wonResults.map(\.puzzleDate))

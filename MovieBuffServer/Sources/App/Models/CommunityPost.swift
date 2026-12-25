@@ -21,6 +21,9 @@ final class CommunityPost: Model, @unchecked Sendable {
     /// Set when the author edits the post ("(edited)" label). `updatedAt` can't be
     /// used — pin toggles touch it too.
     @OptionalField(key: "edited_at") var editedAt: Date?
+    /// When set, this post is a discussion thread under a milestone (it leaves
+    /// the main board feed and appears in the community's structure instead).
+    @OptionalParent(key: "milestone_id") var milestone: CommunityMilestone?
     @Timestamp(key: "created_at", on: .create) var createdAt: Date?
     @Timestamp(key: "updated_at", on: .update) var updatedAt: Date?
 

@@ -996,6 +996,91 @@ nonisolated struct CommunityMessageDTO: Codable, Identifiable, Hashable {
     let isMine: Bool
 }
 
+// MARK: - Community structure (channels, currently watching, milestones)
+
+/// One chat room. `id == nil` is the built-in Lobby (pre-structure messages).
+nonisolated struct CommunityChannelDTO: Codable, Identifiable, Hashable {
+    let id: UUID?
+    let name: String
+    let emoji: String
+    let sortOrder: Int
+    let messageCount: Int
+}
+
+/// One discussion thread under a milestone (backed by a board post).
+nonisolated struct CommunityThreadDTO: Codable, Identifiable, Hashable {
+    let postID: UUID
+    let title: String
+    let commentCount: Int
+
+    var id: UUID { postID }
+}
+
+nonisolated struct CommunityMilestoneDTO: Codable, Identifiable, Hashable {
+    let id: UUID
+    let title: String
+    /// Optional display date, "yyyy-MM-dd".
+    let date: String?
+    let sortOrder: Int
+    let threads: [CommunityThreadDTO]
+}
+
+nonisolated struct CurrentlyWatchingDTO: Codable, Hashable {
+    let imdbID: String
+    let title: String
+    let year: String?
+    let posterURL: String?
+
+    var posterAsURL: URL? {
+        guard let posterURL, posterURL != "N/A" else { return nil }
+        return URL(string: posterURL)
+    }
+
+    var summary: MovieSummary {
+        MovieSummary(title: title, year: year, imdbID: imdbID, type: nil, poster: posterURL)
+    }
+}
+
+/// The whole customizable layout of a community in one response.
+nonisolated struct CommunityStructureDTO: Codable, Hashable {
+    let channels: [CommunityChannelDTO]
+    let currentlyWatching: CurrentlyWatchingDTO?
+    let milestones: [CommunityMilestoneDTO]
+    /// Caller is the owner or a moderator and may customize the layout.
+    let canEdit: Bool
+}
+
+nonisolated struct CreateChannelRequest: Codable {
+    let name: String
+    let emoji: String?
+}
+
+nonisolated struct UpdateChannelRequest: Codable {
+    let name: String?
+    let emoji: String?
+    let sortOrder: Int?
+}
+
+/// nil / empty imdbID clears the card.
+nonisolated struct SetCurrentlyWatchingRequest: Codable {
+    let imdbID: String?
+}
+
+nonisolated struct CreateMilestoneRequest: Codable {
+    let title: String
+    let date: String?   // "yyyy-MM-dd"
+}
+
+nonisolated struct UpdateMilestoneRequest: Codable {
+    let title: String?
+    let date: String?
+    let sortOrder: Int?
+}
+
+nonisolated struct CreateThreadRequest: Codable {
+    let title: String
+}
+
 // MARK: - Premiere Nights
 
 nonisolated struct CommunityEventDTO: Codable, Identifiable, Hashable {
@@ -1248,6 +1333,25 @@ nonisolated struct GameGuessDTO: Codable, Hashable {
     let imdbID: String
     let title: String
     let correct: Bool
+    // Hot & Cold fields — optional so pre-rework responses still decode.
+    /// 0–100 closeness to the answer (100 = the answer itself).
+    let score: Int?
+    /// "Freezing" | "Cold" | "Warm" | "Hot" | "Scorching" | "Bullseye" | "Unknown"
+    let band: String?
+    let facets: [GameFacetDTO]?
+    let poster: String?
+
+    var posterURL: URL? {
+        guard let poster, poster != "N/A" else { return nil }
+        return URL(string: poster)
+    }
+}
+
+/// One per-facet feedback chip for a Hot & Cold guess.
+nonisolated struct GameFacetDTO: Codable, Hashable {
+    let label: String    // "Genre" | "Era" | "Director" | "Cast" | "Story" | "Format"
+    let match: String    // "full" | "partial" | "none"
+    let detail: String?  // e.g. "Comedy, Drama" or "3 years off"
 }
 
 nonisolated struct GameAnswerDTO: Codable, Hashable {
@@ -1283,12 +1387,16 @@ nonisolated struct GameStateDTO: Codable, Hashable {
     let clues: [GameClueDTO]
     /// Present only once the game is finished.
     let answer: GameAnswerDTO?
+    /// Hot & Cold guess budget (nil on pre-rework servers → assume classic 6).
+    let guessCap: Int?
     let streak: Int
     let stats: GameStatsDTO
 
     var isFinished: Bool { status != "playing" }
     var won: Bool { status == "won" }
     var attemptsUsed: Int { guesses.count }
+    /// Effective guess budget for display.
+    var cap: Int { guessCap ?? 6 }
 }
 
 nonisolated struct GameFriendResultDTO: Codable, Identifiable, Hashable {

@@ -14,6 +14,8 @@ import SwiftUI
 /// each registered exactly once on whichever stack hosts this screen.
 struct CommunityChatRoute: Hashable {
     let community: CommunityDTO
+    /// The chat room to open; nil = the community's default Lobby.
+    var channel: CommunityChannelDTO? = nil
 }
 
 struct CommunityBoardRoute: Hashable {
@@ -49,6 +51,10 @@ struct CommunityDetailView: View {
     @State private var pendingRoom: JoinRoomResponse?
     @State private var activeRoomIsHost = false
 
+    /// Customizable layout: chat rooms, currently watching, milestones.
+    @State private var structure: CommunityStructureDTO?
+    @State private var showingStructureEditor = false
+
     private let service = CommunityService()
 
     init(community: CommunityDTO) {
@@ -62,7 +68,13 @@ struct CommunityDetailView: View {
                 banner
                 joinButton
                 if current.isMember {
-                    chatSection
+                    chatRoomsSection
+                    if let watching = structure?.currentlyWatching {
+                        section(title: "Currently watching") {
+                            CurrentlyWatchingCard(watching: watching)
+                        }
+                    }
+                    milestonesList
                     boardSection
                     CommunityPollCard(community: current)
                     eventsSection
@@ -108,6 +120,13 @@ struct CommunityDetailView: View {
                             showingMembers = true
                         } label: {
                             Label("Members", systemImage: "person.3")
+                        }
+                    }
+                    if structure?.canEdit == true {
+                        Button {
+                            showingStructureEditor = true
+                        } label: {
+                            Label("Customize community", systemImage: "slider.horizontal.3")
                         }
                     }
                     Button {
@@ -166,10 +185,20 @@ struct CommunityDetailView: View {
         // Chat/board destinations: unique route types, registered once here (this
         // screen appears exactly once per stack — Theaters tab or deep-link sheet).
         .navigationDestination(for: CommunityChatRoute.self) { route in
-            CommunityChatView(community: route.community)
+            CommunityChatView(community: route.community, channel: route.channel)
         }
         .navigationDestination(for: CommunityBoardRoute.self) { route in
             CommunityBoardView(community: route.community)
+        }
+        .navigationDestination(for: CommunityThreadRoute.self) { route in
+            CommunityThreadLoaderView(route: route)
+        }
+        .sheet(isPresented: $showingStructureEditor) {
+            if let structure {
+                CommunityStructureEditorSheet(community: current, structure: structure) { updated in
+                    self.structure = updated
+                }
+            }
         }
         .sheet(isPresented: $showingPlanEvent) {
             PlanPremiereSheet { title, imdbID, poster, startsAt in
@@ -187,10 +216,53 @@ struct CommunityDetailView: View {
         }
         .task {
             await refresh()
+            await loadStructure()
             await loadRooms()
             await loadEvents()
             await loadParties()
         }
+    }
+
+    // MARK: - Structure (chat rooms, currently watching, milestones)
+
+    /// Chat rooms list when the community has a custom layout; the classic
+    /// single chat doorway while it loads (or when there's just the Lobby).
+    @ViewBuilder
+    private var chatRoomsSection: some View {
+        if let structure, structure.channels.count > 1 || structure.canEdit {
+            section(title: "Chat rooms") {
+                VStack(spacing: 8) {
+                    ForEach(structure.channels) { channel in
+                        NavigationLink(value: CommunityChatRoute(community: current, channel: channel)) {
+                            ChatRoomRow(channel: channel)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if structure.canEdit {
+                        Button { showingStructureEditor = true } label: {
+                            sectionCTALabel("Customize rooms & milestones", icon: "slider.horizontal.3")
+                        }
+                        .buttonStyle(PressableButtonStyle())
+                    }
+                }
+            }
+        } else {
+            chatSection
+        }
+    }
+
+    @ViewBuilder
+    private var milestonesList: some View {
+        if let structure {
+            ForEach(structure.milestones) { milestone in
+                CommunityMilestoneCard(community: current, milestone: milestone)
+            }
+        }
+    }
+
+    private func loadStructure() async {
+        guard current.isMember else { return }
+        structure = (try? await service.structure(current.id)) ?? structure
     }
 
     // MARK: - Premiere nights
@@ -600,7 +672,8 @@ struct CommunityDetailView: View {
             _ = try await service.join(current.id)
             current = try await service.acceptGuidelines(current.id)
             Haptics.success()
-            await loadRooms()   // the rooms section appears as soon as they're a member
+            await loadStructure()   // member sections appear as soon as they're in
+            await loadRooms()
             await loadEvents()
             await loadParties()
         } catch {

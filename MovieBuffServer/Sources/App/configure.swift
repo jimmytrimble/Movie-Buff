@@ -66,6 +66,8 @@ public func configure(_ app: Application) async throws {
     app.migrations.add(AddEngagementPushTracking())
     app.migrations.add(CreateDailyGame())
     app.migrations.add(SeedGamePool())
+    app.migrations.add(AddCommunityStructure())
+    app.migrations.add(AddPuzzleFacets())
 
     // Always run pending migrations at boot. Fluent tracks which ones have already run,
     // so re-applying is a no-op — safe in production and lets Render deploys migrate

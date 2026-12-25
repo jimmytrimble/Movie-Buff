@@ -42,6 +42,12 @@ final class Community: Model, @unchecked Sendable {
     /// that predate this field also wait for review. Irrelevant once live.
     @OptionalField(key: "review_status") var reviewStatus: String?
 
+    // "Currently watching" card (set by owners/moderators, resolved via OMDB).
+    @OptionalField(key: "current_imdb_id") var currentImdbID: String?
+    @OptionalField(key: "current_title") var currentTitle: String?
+    @OptionalField(key: "current_year") var currentYear: String?
+    @OptionalField(key: "current_poster_url") var currentPosterURL: String?
+
     var isReviewApproved: Bool { reviewStatus == "approved" }
     @Children(for: \.$community) var memberships: [CommunityMembership]
     @Timestamp(key: "created_at", on: .create) var createdAt: Date?

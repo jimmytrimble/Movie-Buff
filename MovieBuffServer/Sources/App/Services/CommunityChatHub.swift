@@ -14,35 +14,44 @@ actor CommunityChatHub {
         var lastSentAt: Date = .distantPast
     }
 
-    /// communityID → connectionID → connection
-    private var rooms: [UUID: [UUID: Connection]] = [:]
-
-    func join(community: UUID, connection: Connection) {
-        rooms[community, default: [:]][connection.id] = connection
+    /// One fan-out room = one channel of one community (nil channel = Lobby).
+    struct RoomKey: Hashable {
+        let community: UUID
+        let channel: UUID?
     }
 
-    func leave(community: UUID, connectionID: UUID) {
-        rooms[community]?[connectionID] = nil
-        if rooms[community]?.isEmpty == true { rooms[community] = nil }
+    /// room → connectionID → connection
+    private var rooms: [RoomKey: [UUID: Connection]] = [:]
+
+    func join(community: UUID, channel: UUID?, connection: Connection) {
+        let key = RoomKey(community: community, channel: channel)
+        rooms[key, default: [:]][connection.id] = connection
+    }
+
+    func leave(community: UUID, channel: UUID?, connectionID: UUID) {
+        let key = RoomKey(community: community, channel: channel)
+        rooms[key]?[connectionID] = nil
+        if rooms[key]?.isEmpty == true { rooms[key] = nil }
     }
 
     /// Minimum gap between messages from one connection (flood control).
     private let minSendInterval: TimeInterval = 1.0
 
     /// Returns false when the sender is posting too fast.
-    func permitSend(community: UUID, connectionID: UUID) -> Bool {
-        guard var connection = rooms[community]?[connectionID] else { return false }
+    func permitSend(community: UUID, channel: UUID?, connectionID: UUID) -> Bool {
+        let key = RoomKey(community: community, channel: channel)
+        guard var connection = rooms[key]?[connectionID] else { return false }
         let now = Date()
         guard now.timeIntervalSince(connection.lastSentAt) >= minSendInterval else { return false }
         connection.lastSentAt = now
-        rooms[community]?[connectionID] = connection
+        rooms[key]?[connectionID] = connection
         return true
     }
 
-    /// Sends a frame to everyone in the room, skipping connections that have the
-    /// author blocked (or are blocked by them).
-    func broadcast(community: UUID, authorID: UUID?, frame: String) {
-        guard let connections = rooms[community] else { return }
+    /// Sends a frame to everyone in one channel's room, skipping connections
+    /// that have the author blocked (or are blocked by them).
+    func broadcast(community: UUID, channel: UUID?, authorID: UUID?, frame: String) {
+        guard let connections = rooms[RoomKey(community: community, channel: channel)] else { return }
         for connection in connections.values {
             if let authorID, connection.hiddenUserIDs.contains(authorID) { continue }
             connection.ws.send(frame)
@@ -50,13 +59,17 @@ actor CommunityChatHub {
     }
 
     func participantCount(community: UUID) -> Int {
-        rooms[community]?.count ?? 0
+        rooms.filter { $0.key.community == community }.reduce(0) { $0 + $1.value.count }
     }
 
-    /// Users with a live socket in this room right now — they see mentions instantly,
-    /// so they're skipped when sending mention pushes.
+    /// Users with a live socket anywhere in this community right now — they see
+    /// mentions instantly, so they're skipped when sending mention pushes.
     func connectedUserIDs(community: UUID) -> Set<UUID> {
-        Set(rooms[community]?.values.map(\.userID) ?? [])
+        var ids: Set<UUID> = []
+        for (key, connections) in rooms where key.community == community {
+            ids.formUnion(connections.values.map(\.userID))
+        }
+        return ids
     }
 }
 

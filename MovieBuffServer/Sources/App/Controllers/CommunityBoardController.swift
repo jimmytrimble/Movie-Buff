@@ -51,6 +51,7 @@ struct CommunityBoardController: RouteCollection {
             // Rank the 150 most recent posts by like count; likes only — positivity.
             var recent = try await CommunityPost.query(on: req.db)
                 .filter(\.$community.$id == ctx.community.requireID())
+                .filter(\.$milestone.$id == nil)
                 .with(\.$author)
                 .sort(\.$createdAt, .descending)
                 .limit(150)
@@ -70,6 +71,7 @@ struct CommunityBoardController: RouteCollection {
 
         var query = try CommunityPost.query(on: req.db)
             .filter(\.$community.$id == ctx.community.requireID())
+            .filter(\.$milestone.$id == nil)
             .with(\.$author)
             .sort(\.$createdAt, .descending)
             .sort(\.$id, .descending)
@@ -96,6 +98,7 @@ struct CommunityBoardController: RouteCollection {
             // First page: pinned posts lead, independent of age.
             let pinned = try await CommunityPost.query(on: req.db)
                 .filter(\.$community.$id == ctx.community.requireID())
+                .filter(\.$milestone.$id == nil)
                 .filter(\.$pinned == true)
                 .with(\.$author)
                 .sort(\.$createdAt, .descending)

@@ -14,13 +14,16 @@ final class CommunityChatSocket {
     var hasLoadedHistory = false
 
     private let communityID: UUID
+    /// nil = the community's built-in Lobby room.
+    private let channelID: UUID?
     private var task: URLSessionWebSocketTask?
     private var isClosing = false
     private var reconnectAttempts = 0
     private let service = CommunityService()
 
-    init(communityID: UUID) {
+    init(communityID: UUID, channelID: UUID? = nil) {
         self.communityID = communityID
+        self.channelID = channelID
     }
 
     // MARK: Lifecycle
@@ -28,7 +31,7 @@ final class CommunityChatSocket {
     func start() async {
         // History first so the room isn't empty while the socket dials.
         if !hasLoadedHistory {
-            messages = (try? await service.messages(communityID)) ?? []
+            messages = (try? await service.messages(communityID, channel: channelID)) ?? []
             hasLoadedHistory = true
         }
         await connect()
@@ -43,10 +46,13 @@ final class CommunityChatSocket {
     private func connect() async {
         guard !isClosing else { return }
         status = .connecting
-        guard let url = APIClient.webSocketURL(path: "/communities/\(communityID.uuidString)/chat"),
+        guard var url = APIClient.webSocketURL(path: "/communities/\(communityID.uuidString)/chat"),
               let token = await APIClient.shared.currentAuthToken() else {
             status = .disconnected
             return
+        }
+        if let channelID {
+            url.append(queryItems: [URLQueryItem(name: "channel", value: channelID.uuidString)])
         }
         var request = URLRequest(url: url)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -141,7 +147,7 @@ final class CommunityChatSocket {
 
     func loadOlder() async {
         guard let oldest = messages.first else { return }
-        let older = (try? await service.messages(communityID, before: oldest.id)) ?? []
+        let older = (try? await service.messages(communityID, before: oldest.id, channel: channelID)) ?? []
         guard !older.isEmpty else { return }
         messages.insert(contentsOf: older.filter { m in !messages.contains(where: { $0.id == m.id }) }, at: 0)
     }
@@ -160,6 +166,8 @@ final class CommunityChatSocket {
 
 struct CommunityChatView: View {
     let community: CommunityDTO
+    /// The chat room being viewed; nil = the community's single/default Lobby.
+    let channel: CommunityChannelDTO?
 
     @Environment(AuthStore.self) private var auth
     @State private var socket: CommunityChatSocket
@@ -171,9 +179,17 @@ struct CommunityChatView: View {
 
     private let service = CommunityService()
 
-    init(community: CommunityDTO) {
+    init(community: CommunityDTO, channel: CommunityChannelDTO? = nil) {
         self.community = community
-        _socket = State(initialValue: CommunityChatSocket(communityID: community.id))
+        self.channel = channel
+        _socket = State(initialValue: CommunityChatSocket(communityID: community.id,
+                                                          channelID: channel?.id))
+    }
+
+    /// What this room is called in the title bar and input prompt.
+    private var roomTitle: String {
+        if let channel { return "\(channel.emoji) \(channel.name)" }
+        return community.name
     }
 
     private var myID: UUID? { auth.user?.id }
@@ -189,7 +205,7 @@ struct CommunityChatView: View {
                 inputBar
             }
         }
-        .navigationTitle(community.name)
+        .navigationTitle(roomTitle)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -198,7 +214,7 @@ struct CommunityChatView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
-                    Text(community.name).font(.headline).foregroundStyle(Theme.textPrimary)
+                    Text(roomTitle).font(.headline).foregroundStyle(Theme.textPrimary)
                     statusLine
                 }
             }
@@ -353,7 +369,7 @@ struct CommunityChatView: View {
     private var inputBar: some View {
         HStack(spacing: 10) {
             TextField("", text: $draft,
-                      prompt: Text("Message \(community.name)…").foregroundColor(.gray),
+                      prompt: Text("Message \(roomTitle)…").foregroundColor(.gray),
                       axis: .vertical)
                 .lineLimit(1...4)
                 #if os(iOS)

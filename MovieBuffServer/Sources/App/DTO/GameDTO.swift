@@ -15,6 +15,8 @@ struct GameStateDTO: Content {
     let clues: [GameClueDTO]
     /// Present ONLY when status != "playing" — never leak the answer mid-game.
     let answer: GameAnswerDTO?
+    /// Hot & Cold guess budget (nil on pre-rework servers → client assumes 6).
+    let guessCap: Int?
     /// Consecutive WON days ending at this puzzle's date or the day before.
     let streak: Int
     let stats: GameStatsDTO
@@ -24,6 +26,23 @@ struct GameGuessDTO: Content {
     let imdbID: String
     let title: String
     let correct: Bool
+    // Hot & Cold fields — optional so pre-rework rows (and old clients) keep working.
+    /// 0–100 closeness to the answer.
+    let score: Int?
+    /// "Freezing" | "Cold" | "Warm" | "Hot" | "Scorching" | "Bullseye" | "Unknown"
+    let band: String?
+    let facets: [GameFacetDTO]?
+    let poster: String?
+}
+
+/// One per-facet feedback chip for a Hot & Cold guess.
+struct GameFacetDTO: Content, Codable {
+    /// "Genre" | "Era" | "Director" | "Cast" | "Story" | "Format"
+    let label: String
+    /// "full" | "partial" | "none"
+    let match: String
+    /// Short human detail, e.g. "Comedy, Drama" or "3 years off".
+    let detail: String?
 }
 
 struct GameClueDTO: Content {

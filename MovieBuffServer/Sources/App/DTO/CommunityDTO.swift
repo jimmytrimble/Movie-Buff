@@ -247,6 +247,82 @@ struct UpdateMemberRoleRequest: Content {
     let role: String
 }
 
+// MARK: - Community structure (Fable-style layout)
+
+/// One chat channel. The implicit Lobby is serialized with a nil id — it
+/// always exists and can't be renamed or deleted.
+struct CommunityChannelDTO: Content {
+    let id: UUID?
+    let name: String
+    let emoji: String
+    let sortOrder: Int
+    let messageCount: Int
+}
+
+/// One discussion thread under a milestone (backed by a board post).
+struct CommunityThreadDTO: Content {
+    let postID: UUID
+    let title: String
+    let commentCount: Int
+}
+
+struct CommunityMilestoneDTO: Content {
+    let id: UUID
+    let title: String
+    /// Optional display date, "yyyy-MM-dd".
+    let date: String?
+    let sortOrder: Int
+    let threads: [CommunityThreadDTO]
+}
+
+struct CurrentlyWatchingDTO: Content {
+    let imdbID: String
+    let title: String
+    let year: String?
+    let posterURL: String?
+}
+
+/// The whole customizable layout of a community in one response.
+struct CommunityStructureDTO: Content {
+    let channels: [CommunityChannelDTO]
+    let currentlyWatching: CurrentlyWatchingDTO?
+    let milestones: [CommunityMilestoneDTO]
+    /// Caller is the owner or a moderator and may customize the layout.
+    let canEdit: Bool
+}
+
+struct CreateChannelRequest: Content {
+    let name: String
+    let emoji: String?
+}
+
+struct UpdateChannelRequest: Content {
+    let name: String?
+    let emoji: String?
+    let sortOrder: Int?
+}
+
+/// nil / empty imdbID clears the card.
+struct SetCurrentlyWatchingRequest: Content {
+    let imdbID: String?
+}
+
+struct CreateMilestoneRequest: Content {
+    let title: String
+    /// Optional "yyyy-MM-dd".
+    let date: String?
+}
+
+struct UpdateMilestoneRequest: Content {
+    let title: String?
+    let date: String?
+    let sortOrder: Int?
+}
+
+struct CreateThreadRequest: Content {
+    let title: String
+}
+
 // MARK: - Community chat
 
 struct CommunityMessageDTO: Content {

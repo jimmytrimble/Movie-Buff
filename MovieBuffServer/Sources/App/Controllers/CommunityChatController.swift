@@ -25,8 +25,10 @@ struct CommunityChatController: RouteCollection {
         try requireMember(membership)
         let userID = try user.requireID()
 
+        let channelID = try await Self.validatedChannelID(req, community: community)
         var query = try CommunityMessage.query(on: req.db)
             .filter(\.$community.$id == community.requireID())
+            .filter(\.$channel.$id == channelID)
             .with(\.$user)
             .sort(\.$createdAt, .descending)
 
@@ -67,7 +69,8 @@ struct CommunityChatController: RouteCollection {
 
         let frame = ChatFrame.deleted(messageID: messageID)
         await CommunityChatHub.shared.broadcast(
-            community: try community.requireID(), authorID: nil, frame: frame
+            community: try community.requireID(), channel: message.$channel.id,
+            authorID: nil, frame: frame
         )
         return .noContent
     }
@@ -80,24 +83,29 @@ struct CommunityChatController: RouteCollection {
             let (community, membership, user) = try await load(req)
             try requireMember(membership)
             let communityID = try community.requireID()
+            let channelID = try await Self.validatedChannelID(req, community: community)
             let userID = try user.requireID()
             let displayName = user.displayName
             let hidden = try await hiddenUserIDs(for: userID, on: req.db)
 
             let connectionID = UUID()
             await CommunityChatHub.shared.join(
-                community: communityID,
+                community: communityID, channel: channelID,
                 connection: .init(id: connectionID, userID: userID, hiddenUserIDs: hidden, ws: ws)
             )
 
             ws.onText { ws, text in
                 await handleIncoming(
-                    text, communityID: communityID, connectionID: connectionID,
+                    text, communityID: communityID, channelID: channelID, connectionID: connectionID,
                     userID: userID, displayName: displayName, req: req, ws: ws
                 )
             }
             ws.onClose.whenComplete { _ in
-                Task { await CommunityChatHub.shared.leave(community: communityID, connectionID: connectionID) }
+                Task {
+                    await CommunityChatHub.shared.leave(
+                        community: communityID, channel: channelID, connectionID: connectionID
+                    )
+                }
             }
         } catch {
             try? await ws.send(ChatFrame.error("Join the community to chat."))
@@ -108,6 +116,7 @@ struct CommunityChatController: RouteCollection {
     private func handleIncoming(
         _ text: String,
         communityID: UUID,
+        channelID: UUID?,
         connectionID: UUID,
         userID: UUID,
         displayName: String,
@@ -128,13 +137,17 @@ struct CommunityChatController: RouteCollection {
             try? await ws.send(ChatFrame.error(violation))
             return
         }
-        guard await CommunityChatHub.shared.permitSend(community: communityID, connectionID: connectionID) else {
+        guard await CommunityChatHub.shared.permitSend(
+            community: communityID, channel: channelID, connectionID: connectionID
+        ) else {
             try? await ws.send(ChatFrame.error("You're sending messages too quickly."))
             return
         }
 
         do {
-            let message = CommunityMessage(communityID: communityID, userID: userID, content: content)
+            let message = CommunityMessage(
+                communityID: communityID, userID: userID, content: content, channelID: channelID
+            )
             try await message.save(on: req.db)
             let dto = CommunityMessageDTO(
                 id: try message.requireID(),
@@ -145,7 +158,7 @@ struct CommunityChatController: RouteCollection {
                 isMine: false   // each client decides from authorID
             )
             await CommunityChatHub.shared.broadcast(
-                community: communityID, authorID: userID, frame: ChatFrame.message(dto)
+                community: communityID, channel: channelID, authorID: userID, frame: ChatFrame.message(dto)
             )
             await notifyMentions(
                 in: content, communityID: communityID,
@@ -203,6 +216,20 @@ struct CommunityChatController: RouteCollection {
     }
 
     // MARK: - Helpers
+
+    /// Reads the optional `?channel=` query parameter and verifies the channel
+    /// belongs to this community. nil = the implicit Lobby. A channel id from
+    /// another community must 404 — membership was checked against THIS one.
+    static func validatedChannelID(_ req: Request, community: Community) async throws -> UUID? {
+        guard let channelID = req.query[UUID.self, at: "channel"] else { return nil }
+        guard let channel = try await CommunityChannel.query(on: req.db)
+            .filter(\.$id == channelID)
+            .filter(\.$community.$id == community.requireID())
+            .first() else {
+            throw Abort(.notFound, reason: "That chat room no longer exists.")
+        }
+        return try channel.requireID()
+    }
 
     /// Users blocked in either direction, hidden from this viewer's chat entirely.
     private func hiddenUserIDs(for userID: UUID, on db: any Database) async throws -> Set<UUID> {

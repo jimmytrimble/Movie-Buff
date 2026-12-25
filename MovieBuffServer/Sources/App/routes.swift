@@ -23,6 +23,7 @@ func routes(_ app: Application) throws {
     try app.register(collection: TasteController())
     try app.register(collection: CommunityEventController())
     try app.register(collection: CommunityChatController())
+    try app.register(collection: CommunityStructureController())
     try app.register(collection: CommunityBoardController())
     try app.register(collection: CommunityPollController())
     try app.register(collection: NotificationController())

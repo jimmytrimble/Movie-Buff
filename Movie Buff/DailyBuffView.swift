@@ -1,9 +1,38 @@
 import SwiftUI
 
 // MARK: - The Daily Buff
-// One global Wordle-style movie puzzle per day: 6 guesses, each miss reveals
-// the next clue. Lives as a hero card in Browse; the game itself is a
+// One global Hot & Cold movie hunt per day: every guess gets a 0–100 closeness
+// score and temperature band (Freezing → Bullseye) with facet hints, clues
+// still unlock through the first 6 guesses, and the run ends on the exact
+// movie (or giving up). Lives as a hero card in Browse; the game itself is a
 // full-screen, always-dark surface (like Reels).
+
+// MARK: Temperature bands
+
+/// Color for a guess's temperature band.
+private func bandColor(_ band: String?) -> Color {
+    switch band {
+    case "Freezing": return Color(red: 0.35, green: 0.6, blue: 1.0)
+    case "Cold": return .teal
+    case "Warm": return .orange
+    case "Hot": return Color(red: 1.0, green: 0.4, blue: 0.1)
+    case "Scorching": return .red
+    case "Bullseye": return Theme.gold
+    default: return Theme.textTertiary
+    }
+}
+
+/// Share-journey square for a guess.
+private func bandSquare(_ guess: GameGuessDTO) -> String {
+    if guess.correct { return "🎯" }
+    switch guess.band {
+    case "Scorching": return "🟥"
+    case "Hot": return "🟧"
+    case "Warm": return "🟨"
+    case "Cold": return "🟦"
+    default: return "⬜"
+    }
+}
 
 // MARK: Store
 
@@ -126,16 +155,16 @@ struct DailyBuffCard: View {
 
     private var subtitle: String {
         if let state = store.today {
-            return "#\(state.number) · Guess the movie in 6"
+            return "#\(state.number) · Hot & Cold movie hunt"
         }
-        return "Guess the movie in 6"
+        return "Hot & Cold movie hunt"
     }
 
     @ViewBuilder
     private var stateChip: some View {
         let state = store.today
         if let state, state.isFinished {
-            Text(state.won ? "Played ✓ (\(state.attemptsUsed)/6)" : "Played")
+            Text(state.won ? "Got it in \(state.attemptsUsed) ✓" : "Played")
                 .font(.caption2.weight(.heavy))
                 .foregroundStyle(.white.opacity(0.8))
                 .padding(.horizontal, 10).padding(.vertical, 5)
@@ -176,6 +205,7 @@ struct DailyBuffGameView: View {
     @State private var isSubmitting = false
 
     @State private var showConfetti = false
+    @State private var confirmingGiveUp = false
     @State private var friends: [GameFriendResultDTO] = []
     #if canImport(UIKit)
     @State private var shareImage: UIImage?
@@ -319,13 +349,15 @@ struct DailyBuffGameView: View {
     private func gameContent(_ game: GameStateDTO) -> some View {
         ScrollView {
             VStack(spacing: 16) {
-                guessSlots(game)
                 if !game.isFinished {
-                    wrongGuesses(game)
+                    heatHeader(game)
                 }
+                rankedGuesses(game)
                 cluesList(game)
                 if game.isFinished {
                     resultsSection(game)
+                } else if game.attemptsUsed > 0 {
+                    giveUpButton
                 }
             }
             .padding(.horizontal)
@@ -338,51 +370,166 @@ struct DailyBuffGameView: View {
                 guessInput
             }
         }
-    }
-
-    /// Six squares — gray fill for misses, gold for the winning guess.
-    private func guessSlots(_ game: GameStateDTO) -> some View {
-        HStack(spacing: 10) {
-            ForEach(0..<6, id: \.self) { index in
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(slotFill(at: index, game: game))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .stroke(Theme.divider, lineWidth: 1)
-                    )
-                    .frame(width: 24, height: 24)
-            }
+        .confirmationDialog(
+            "Reveal today's answer? That ends the run.",
+            isPresented: $confirmingGiveUp, titleVisibility: .visible
+        ) {
+            Button("Reveal the answer", role: .destructive) { giveUp() }
+            Button("Keep hunting", role: .cancel) {}
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(game.attemptsUsed) of 6 guesses used")
     }
 
-    private func slotFill(at index: Int, game: GameStateDTO) -> AnyShapeStyle {
-        guard index < game.guesses.count else { return AnyShapeStyle(Color.clear) }
-        return game.guesses[index].correct
-            ? AnyShapeStyle(Theme.accentGradient)
-            : AnyShapeStyle(Theme.fill)
-    }
-
+    /// Temperature readout for the latest guess (or the opening hint).
     @ViewBuilder
-    private func wrongGuesses(_ game: GameStateDTO) -> some View {
-        let misses = game.guesses.filter { !$0.correct }
-        if !misses.isEmpty {
-            VStack(alignment: .leading, spacing: 5) {
-                ForEach(misses, id: \.imdbID) { guess in
-                    HStack(spacing: 6) {
-                        Image(systemName: "xmark")
-                            .font(.caption2.weight(.bold))
-                        Text(guess.title)
-                            .font(.footnote.weight(.medium))
-                            .strikethrough()
-                            .lineLimit(1)
+    private func heatHeader(_ game: GameStateDTO) -> some View {
+        if let last = game.guesses.last {
+            let score = last.score ?? 0
+            let color = bandColor(last.band)
+            VStack(spacing: 10) {
+                Text((last.band ?? "No reading").uppercased())
+                    .font(.title.weight(.black))
+                    .kerning(1.5)
+                    .foregroundStyle(color)
+                // Heat gauge — fill tracks the closeness score.
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Theme.fill)
+                        Capsule()
+                            .fill(color)
+                            .frame(width: max(10, geo.size.width * CGFloat(score) / 100))
                     }
+                }
+                .frame(height: 10)
+                Text("\"\(last.title)\" · \(score)/100")
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                Text(attemptsLine(game))
+                    .font(.caption2)
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(16)
+            .cardStyle()
+            .accessibilityElement(children: .combine)
+        } else {
+            VStack(spacing: 8) {
+                Text("🔥 ❄️")
+                    .font(.title2)
+                Text("Guess any movie")
+                    .font(.headline)
+                    .foregroundStyle(Theme.textPrimary)
+                Text("Every guess tells you how close you are — genre, era, director, cast, story. Clues unlock with your first 6 guesses. Get hotter until you hit the bullseye.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.textSecondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(16)
+            .cardStyle()
+        }
+    }
+
+    private func attemptsLine(_ game: GameStateDTO) -> String {
+        let used = game.attemptsUsed
+        let left = max(0, game.cap - used)
+        if left <= 10 {
+            return "\(used) guess\(used == 1 ? "" : "es") · only \(left) left"
+        }
+        return "\(used) guess\(used == 1 ? "" : "es") so far"
+    }
+
+    /// All guesses ranked hottest-first — the player's map of the search space.
+    @ViewBuilder
+    private func rankedGuesses(_ game: GameStateDTO) -> some View {
+        let ranked = game.guesses.sorted {
+            ($0.score ?? ($0.correct ? 100 : -1)) > ($1.score ?? ($1.correct ? 100 : -1))
+        }
+        if !ranked.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                if ranked.count > 1 {
+                    Text("YOUR GUESSES — HOTTEST FIRST")
+                        .font(.caption2.weight(.heavy))
+                        .kerning(1)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                ForEach(ranked, id: \.imdbID) { guess in
+                    guessRow(guess)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func guessRow(_ guess: GameGuessDTO) -> some View {
+        HStack(spacing: 10) {
+            CachedAsyncImage(url: guess.posterURL) { image in
+                image.resizable().aspectRatio(2/3, contentMode: .fill)
+            } placeholder: {
+                PosterPlaceholder(title: guess.title)
+            }
+            .frame(width: 34, height: 51)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(guess.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                facetChips(guess)
+            }
+            Spacer(minLength: 8)
+
+            let score = guess.correct ? 100 : (guess.score ?? 0)
+            let band = guess.correct ? "Bullseye" : guess.band
+            Text(guess.correct ? "🎯 100" : (guess.band == "Unknown" ? "—" : "\(score)"))
+                .font(.subheadline.weight(.black))
+                .foregroundStyle(bandColor(band))
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(bandColor(band).opacity(0.14), in: Capsule())
+        }
+        .padding(10)
+        .cardStyle(cornerRadius: 12)
+    }
+
+    /// Up to three facet hits — what this guess shares with the answer.
+    @ViewBuilder
+    private func facetChips(_ guess: GameGuessDTO) -> some View {
+        let hits = (guess.facets ?? [])
+            .filter { $0.match != "none" && $0.label != "Format" }
+            .sorted { ($0.match == "full" ? 0 : 1) < ($1.match == "full" ? 0 : 1) }
+            .prefix(3)
+        if hits.isEmpty {
+            Text(guess.band == "Unknown" ? "Couldn't take a reading" : "No overlap")
+                .font(.caption2)
+                .foregroundStyle(Theme.textTertiary)
+        } else {
+            HStack(spacing: 4) {
+                ForEach(Array(hits.enumerated()), id: \.offset) { _, facet in
+                    Text(facet.detail ?? "\(facet.label) vibes")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(facet.match == "full" ? Theme.gold : Theme.textSecondary)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Theme.fill, in: Capsule())
+                        .lineLimit(1)
+                }
+            }
+        }
+    }
+
+    /// Escape hatch — ends the run as a loss and reveals the movie.
+    private var giveUpButton: some View {
+        Button {
+            Haptics.selection()
+            confirmingGiveUp = true
+        } label: {
+            Text("Reveal the answer")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.textSecondary)
+                .underline()
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 2)
     }
 
     /// Revealed clues, newest first, with a slide-in for each new one.
@@ -560,7 +707,9 @@ struct DailyBuffGameView: View {
 
     private func outcomeCard(_ game: GameStateDTO) -> some View {
         VStack(spacing: 14) {
-            Text(game.won ? "Got it in \(game.attemptsUsed)!" : "It was \(game.answer?.title ?? "a mystery")")
+            Text(game.won
+                 ? "Got it in \(game.attemptsUsed) guess\(game.attemptsUsed == 1 ? "" : "es")!"
+                 : "It was \(game.answer?.title ?? "a mystery")")
                 .font(.title2.weight(.black))
                 .foregroundStyle(Theme.textPrimary)
                 .multilineTextAlignment(.center)
@@ -630,21 +779,35 @@ struct DailyBuffGameView: View {
         .frame(maxWidth: .infinity)
     }
 
+    /// Wins bucketed by guess count (matches the server's Hot & Cold buckets).
+    private static let distributionLabels = ["1–3", "4–7", "8–12", "13–20", "21–35", "36+"]
+
+    private static func distributionBucket(for attempts: Int) -> Int {
+        switch attempts {
+        case ...3: return 0
+        case ...7: return 1
+        case ...12: return 2
+        case ...20: return 3
+        case ...35: return 4
+        default: return 5
+        }
+    }
+
     private func distributionChart(_ game: GameStateDTO) -> some View {
         let distribution = Array(game.stats.distribution.prefix(6))
         let maxCount = max(distribution.max() ?? 0, 1)
         return VStack(alignment: .leading, spacing: 6) {
-            Text("GUESS DISTRIBUTION")
+            Text("GUESSES TO WIN")
                 .font(.caption2.weight(.heavy))
                 .kerning(1)
                 .foregroundStyle(Theme.textSecondary)
             ForEach(Array(distribution.enumerated()), id: \.offset) { index, count in
-                let highlighted = game.won && game.attemptsUsed == index + 1
+                let highlighted = game.won && Self.distributionBucket(for: game.attemptsUsed) == index
                 HStack(spacing: 8) {
-                    Text("\(index + 1)")
+                    Text(Self.distributionLabels[index])
                         .font(.caption.weight(.bold))
                         .foregroundStyle(Theme.textSecondary)
-                        .frame(width: 14, alignment: .trailing)
+                        .frame(width: 38, alignment: .trailing)
                     GeometryReader { geo in
                         RoundedRectangle(cornerRadius: 4, style: .continuous)
                             .fill(highlighted ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(Theme.fill))
@@ -699,20 +862,23 @@ struct DailyBuffGameView: View {
     private func friendChipLabel(_ entry: GameFriendResultDTO) -> String {
         let name = entry.user.displayLabel
             .components(separatedBy: " ").first ?? entry.user.displayLabel
-        return entry.won ? "\(name) · \(entry.attempts)/6 ✓" : "\(name) · ✗"
+        return entry.won ? "\(name) · \(entry.attempts) ✓" : "\(name) · ✗"
     }
 
     // MARK: Share
 
+    /// Spoiler-free temperature journey — the last few guesses as heat squares.
     private func squares(_ game: GameStateDTO) -> String {
-        if game.won {
-            return String(repeating: "⬛", count: max(0, game.attemptsUsed - 1)) + "🟩"
-        }
-        return String(repeating: "⬛", count: 6) + "❌"
+        let trail = game.guesses.suffix(10).map { bandSquare($0) }.joined()
+        if game.won { return trail }
+        return trail + "❌"
     }
 
     private func shareText(_ game: GameStateDTO) -> String {
-        "The Daily Buff #\(game.number) 🎬\n\(squares(game))\nCan you beat me? movie buff"
+        let outcome = game.won
+            ? "Got it in \(game.attemptsUsed) guess\(game.attemptsUsed == 1 ? "" : "es")!"
+            : "It got away."
+        return "The Daily Buff #\(game.number) 🎬\n\(squares(game))\n\(outcome) Can you beat me? movie buff"
     }
 
     private func shareLabel() -> some View {
@@ -750,6 +916,9 @@ struct DailyBuffGameView: View {
             content: DailyBuffShareCard(
                 number: game.number,
                 squares: squares(game),
+                caption: game.won
+                    ? "Got it in \(game.attemptsUsed) guess\(game.attemptsUsed == 1 ? "" : "es")"
+                    : "The one that got away",
                 streak: game.streak
             )
         )
@@ -858,6 +1027,23 @@ struct DailyBuffGameView: View {
         }
     }
 
+    /// Ends the run as a loss and reveals the answer (POST /game/giveup).
+    private func giveUp() {
+        guard !isSubmitting, let current = game, !current.isFinished else { return }
+        isSubmitting = true
+        Task {
+            defer { isSubmitting = false }
+            do {
+                let updated = try await service.giveUp(date: date)
+                query = ""
+                results = []
+                apply(updated)
+            } catch {
+                Toasts.shared.showError(error)
+            }
+        }
+    }
+
     private func loadFriends() async {
         do {
             friends = try await service.friends(date: date)
@@ -873,6 +1059,7 @@ struct DailyBuffGameView: View {
 private struct DailyBuffShareCard: View {
     let number: Int
     let squares: String
+    let caption: String
     let streak: Int
 
     var body: some View {
@@ -888,7 +1075,12 @@ private struct DailyBuffShareCard: View {
                 .font(.system(size: 40, weight: .black, design: .rounded))
                 .foregroundStyle(.white)
             Text(squares)
-                .font(.system(size: 26))
+                .font(.system(size: 24))
+                .minimumScaleFactor(0.5)
+                .lineLimit(1)
+            Text(caption)
+                .font(.headline)
+                .foregroundStyle(.white)
             if streak > 0 {
                 Text("🔥 \(streak) day streak")
                     .font(.headline)
@@ -1013,7 +1205,7 @@ struct DailyBuffArchiveView: View {
     private func statusLabel(_ entry: GameArchiveEntryDTO) -> some View {
         switch entry.status {
         case "won":
-            Text("Won \(entry.attempts ?? 0)/6 ✓")
+            Text("Won in \(entry.attempts ?? 0) ✓")
                 .font(.caption.weight(.heavy))
                 .foregroundStyle(Theme.onAccent)
                 .padding(.horizontal, 10).padding(.vertical, 5)

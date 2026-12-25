@@ -1128,9 +1128,10 @@ final class CommunityService {
 
     // MARK: Community chat
 
-    func messages(_ communityID: UUID, before: UUID? = nil) async throws -> [CommunityMessageDTO] {
+    func messages(_ communityID: UUID, before: UUID? = nil, channel: UUID? = nil) async throws -> [CommunityMessageDTO] {
         var query: [URLQueryItem] = []
         if let before { query.append(URLQueryItem(name: "before", value: before.uuidString)) }
+        if let channel { query.append(URLQueryItem(name: "channel", value: channel.uuidString)) }
         return try await client.request(
             path: "/communities/\(communityID.uuidString)/messages",
             query: query,
@@ -1142,6 +1143,97 @@ final class CommunityService {
         let _: EmptyResponse = try await client.request(
             path: "/communities/\(communityID.uuidString)/messages/\(messageID.uuidString)",
             method: "DELETE",
+            authorized: true
+        )
+    }
+
+    // MARK: Community structure (channels, currently watching, milestones)
+
+    func structure(_ communityID: UUID) async throws -> CommunityStructureDTO {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/structure",
+            authorized: true
+        )
+    }
+
+    func createChannel(_ communityID: UUID, name: String, emoji: String?) async throws -> CommunityChannelDTO {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/channels",
+            method: "POST",
+            body: CreateChannelRequest(name: name, emoji: emoji),
+            authorized: true
+        )
+    }
+
+    func updateChannel(_ communityID: UUID, channelID: UUID, name: String? = nil,
+                       emoji: String? = nil, sortOrder: Int? = nil) async throws -> CommunityChannelDTO {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/channels/\(channelID.uuidString)",
+            method: "PATCH",
+            body: UpdateChannelRequest(name: name, emoji: emoji, sortOrder: sortOrder),
+            authorized: true
+        )
+    }
+
+    func deleteChannel(_ communityID: UUID, channelID: UUID) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/communities/\(communityID.uuidString)/channels/\(channelID.uuidString)",
+            method: "DELETE",
+            authorized: true
+        )
+    }
+
+    /// nil / empty imdbID clears the card. Returns the refreshed structure.
+    func setCurrentlyWatching(_ communityID: UUID, imdbID: String?) async throws -> CommunityStructureDTO {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/current",
+            method: "PUT",
+            body: SetCurrentlyWatchingRequest(imdbID: imdbID),
+            authorized: true
+        )
+    }
+
+    func createMilestone(_ communityID: UUID, title: String, date: String?) async throws -> CommunityMilestoneDTO {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/milestones",
+            method: "POST",
+            body: CreateMilestoneRequest(title: title, date: date),
+            authorized: true
+        )
+    }
+
+    func updateMilestone(_ communityID: UUID, milestoneID: UUID, title: String? = nil,
+                         date: String? = nil, sortOrder: Int? = nil) async throws -> CommunityMilestoneDTO {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/milestones/\(milestoneID.uuidString)",
+            method: "PATCH",
+            body: UpdateMilestoneRequest(title: title, date: date, sortOrder: sortOrder),
+            authorized: true
+        )
+    }
+
+    /// Threads under the milestone survive as regular board posts.
+    func deleteMilestone(_ communityID: UUID, milestoneID: UUID) async throws {
+        let _: EmptyResponse = try await client.request(
+            path: "/communities/\(communityID.uuidString)/milestones/\(milestoneID.uuidString)",
+            method: "DELETE",
+            authorized: true
+        )
+    }
+
+    func createThread(_ communityID: UUID, milestoneID: UUID, title: String) async throws -> CommunityThreadDTO {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/milestones/\(milestoneID.uuidString)/threads",
+            method: "POST",
+            body: CreateThreadRequest(title: title),
+            authorized: true
+        )
+    }
+
+    /// One board post by id — used to open a milestone thread.
+    func post(_ communityID: UUID, postID: UUID) async throws -> CommunityPostDTO {
+        try await client.request(
+            path: "/communities/\(communityID.uuidString)/posts/\(postID.uuidString)",
             authorized: true
         )
     }
@@ -1340,6 +1432,10 @@ nonisolated private struct GameGuessRequest: Encodable {
     let date: String?
 }
 
+nonisolated private struct GameGiveUpRequest: Encodable {
+    let date: String?
+}
+
 struct GameService {
     let client: APIClient
 
@@ -1361,6 +1457,16 @@ struct GameService {
             path: "/game/guess",
             method: "POST",
             body: GameGuessRequest(imdbID: imdbID, title: title, date: date),
+            authorized: true
+        )
+    }
+
+    /// Reveal the answer and end the run as a loss.
+    func giveUp(date: String? = nil) async throws -> GameStateDTO {
+        try await client.request(
+            path: "/game/giveup",
+            method: "POST",
+            body: GameGiveUpRequest(date: date),
             authorized: true
         )
     }

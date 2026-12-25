@@ -51,6 +51,11 @@ final class DailyPuzzle: Model, @unchecked Sendable {
     /// "Directed by X · Starring Y".
     @OptionalField(key: "director_lead_clue") var directorLeadClue: String?
     @OptionalField(key: "poster_url") var posterURL: String?
+    // Answer facets for Hot & Cold scoring — never serialized to clients.
+    // Nullable so puzzles minted before the rework backfill lazily on first guess.
+    @OptionalField(key: "director") var director: String?
+    @OptionalField(key: "actors") var actors: String?
+    @OptionalField(key: "plot_raw") var plotRaw: String?
     @Timestamp(key: "created_at", on: .create) var createdAt: Date?
 
     init() {}
@@ -83,10 +88,17 @@ final class DailyPuzzle: Model, @unchecked Sendable {
 }
 
 /// One stored guess — same keys as the wire DTO so the JSON column reads cleanly.
+/// Heat fields are optional so rows stored before the Hot & Cold rework decode.
 struct GameGuess: Codable {
     let imdbID: String
     let title: String
     let correct: Bool
+    /// 0–100 closeness to the answer (100 = the answer itself).
+    var score: Int?
+    /// "Freezing" | "Cold" | "Warm" | "Hot" | "Scorching" | "Bullseye" | "Unknown"
+    var band: String?
+    var facets: [GameFacetDTO]?
+    var poster: String?
 }
 
 /// One user's run at one day's puzzle. Unique per (user, puzzle_date).
