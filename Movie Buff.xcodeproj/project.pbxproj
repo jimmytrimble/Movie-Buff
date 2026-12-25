@@ -12,6 +12,8 @@
 		4135525030D70D51004400D6 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4135524F30D70D51004400D6 /* WidgetKit.framework */; };
 		4135525230D70D51004400D6 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4135525130D70D51004400D6 /* SwiftUI.framework */; };
 		4135525D30D70D52004400D6 /* MovieBuffWidgetsExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4135524E30D70D51004400D6 /* MovieBuffWidgetsExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		4135527730DE07C0004400D6 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4135527630DE07C0004400D6 /* UniformTypeIdentifiers.framework */; };
+		4135528330DE07C0004400D6 /* SaveActionExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4135527530DE07C0004400D6 /* SaveActionExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		417DDAEB30774F30001B4C14 /* ShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 417DDAE130774F30001B4C14 /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
@@ -37,6 +39,13 @@
 			remoteGlobalIDString = 4135524D30D70D51004400D6;
 			remoteInfo = MovieBuffWidgetsExtension;
 		};
+		4135528130DE07C0004400D6 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 41110DD430126A7700B53591 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4135527430DE07C0004400D6;
+			remoteInfo = SaveActionExtension;
+		};
 		417DDAE930774F30001B4C14 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 41110DD430126A7700B53591 /* Project object */;
@@ -55,6 +64,7 @@
 			files = (
 				4135525D30D70D52004400D6 /* MovieBuffWidgetsExtension.appex in Embed Foundation Extensions */,
 				417DDAEB30774F30001B4C14 /* ShareExtension.appex in Embed Foundation Extensions */,
+				4135528330DE07C0004400D6 /* SaveActionExtension.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -71,6 +81,8 @@
 		4135524F30D70D51004400D6 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = /System/Library/Frameworks/WidgetKit.framework; sourceTree = "<absolute>"; };
 		4135525130D70D51004400D6 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = /System/Library/Frameworks/SwiftUI.framework; sourceTree = "<absolute>"; };
 		4135526230D70D62004400D6 /* MovieBuffWidgetsExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MovieBuffWidgetsExtension.entitlements; sourceTree = "<group>"; };
+		4135527530DE07C0004400D6 /* SaveActionExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SaveActionExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		4135527630DE07C0004400D6 /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UniformTypeIdentifiers.framework; path = System/Library/Frameworks/UniformTypeIdentifiers.framework; sourceTree = SDKROOT; };
 		417DDAE130774F30001B4C14 /* ShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -81,6 +93,13 @@
 				Info.plist,
 			);
 			target = 4135524D30D70D51004400D6 /* MovieBuffWidgetsExtension */;
+		};
+		4135528430DE07C0004400D6 /* Exceptions for "SaveActionExtension" folder in "SaveActionExtension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 4135527430DE07C0004400D6 /* SaveActionExtension */;
 		};
 		417DDAEF30774F30001B4C14 /* Exceptions for "ShareExtension" folder in "ShareExtension" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
@@ -113,6 +132,14 @@
 				4135525E30D70D52004400D6 /* Exceptions for "MovieBuffWidgets" folder in "MovieBuffWidgetsExtension" target */,
 			);
 			path = MovieBuffWidgets;
+			sourceTree = "<group>";
+		};
+		4135527830DE07C0004400D6 /* SaveActionExtension */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				4135528430DE07C0004400D6 /* Exceptions for "SaveActionExtension" folder in "SaveActionExtension" target */,
+			);
+			path = SaveActionExtension;
 			sourceTree = "<group>";
 		};
 		417DDAE230774F30001B4C14 /* ShareExtension */ = {
@@ -158,6 +185,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4135527230DE07C0004400D6 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4135527730DE07C0004400D6 /* UniformTypeIdentifiers.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		417DDADE30774F30001B4C14 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -178,6 +213,7 @@
 				41110DF830126A7900B53591 /* Movie BuffUITests */,
 				417DDAE230774F30001B4C14 /* ShareExtension */,
 				4135525330D70D51004400D6 /* MovieBuffWidgets */,
+				4135527830DE07C0004400D6 /* SaveActionExtension */,
 				41110E67304605A100B53591 /* Frameworks */,
 				41110DDD30126A7700B53591 /* Products */,
 			);
@@ -191,6 +227,7 @@
 				41110DF530126A7900B53591 /* Movie BuffUITests.xctest */,
 				417DDAE130774F30001B4C14 /* ShareExtension.appex */,
 				4135524E30D70D51004400D6 /* MovieBuffWidgetsExtension.appex */,
+				4135527530DE07C0004400D6 /* SaveActionExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -201,6 +238,7 @@
 				41110E68304605A100B53591 /* StoreKit.framework */,
 				4135524F30D70D51004400D6 /* WidgetKit.framework */,
 				4135525130D70D51004400D6 /* SwiftUI.framework */,
+				4135527630DE07C0004400D6 /* UniformTypeIdentifiers.framework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -222,6 +260,7 @@
 			dependencies = (
 				417DDAEA30774F30001B4C14 /* PBXTargetDependency */,
 				4135525C30D70D52004400D6 /* PBXTargetDependency */,
+				4135528230DE07C0004400D6 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				41110DDE30126A7700B53591 /* Movie Buff */,
@@ -302,6 +341,28 @@
 			productReference = 4135524E30D70D51004400D6 /* MovieBuffWidgetsExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		4135527430DE07C0004400D6 /* SaveActionExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4135528530DE07C0004400D6 /* Build configuration list for PBXNativeTarget "SaveActionExtension" */;
+			buildPhases = (
+				4135527130DE07C0004400D6 /* Sources */,
+				4135527230DE07C0004400D6 /* Frameworks */,
+				4135527330DE07C0004400D6 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				4135527830DE07C0004400D6 /* SaveActionExtension */,
+			);
+			name = SaveActionExtension;
+			packageProductDependencies = (
+			);
+			productName = SaveActionExtension;
+			productReference = 4135527530DE07C0004400D6 /* SaveActionExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		417DDAE030774F30001B4C14 /* ShareExtension */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 417DDAEC30774F30001B4C14 /* Build configuration list for PBXNativeTarget "ShareExtension" */;
@@ -348,6 +409,9 @@
 					4135524D30D70D51004400D6 = {
 						CreatedOnToolsVersion = 27.2;
 					};
+					4135527430DE07C0004400D6 = {
+						CreatedOnToolsVersion = 27.2;
+					};
 					417DDAE030774F30001B4C14 = {
 						CreatedOnToolsVersion = 26.6;
 					};
@@ -375,6 +439,7 @@
 				41110DF430126A7900B53591 /* Movie BuffUITests */,
 				417DDAE030774F30001B4C14 /* ShareExtension */,
 				4135524D30D70D51004400D6 /* MovieBuffWidgetsExtension */,
+				4135527430DE07C0004400D6 /* SaveActionExtension */,
 			);
 		};
 /* End PBXProject section */
@@ -402,6 +467,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		4135524C30D70D51004400D6 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4135527330DE07C0004400D6 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -446,6 +518,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4135527130DE07C0004400D6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		417DDADD30774F30001B4C14 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -470,6 +549,11 @@
 			isa = PBXTargetDependency;
 			target = 4135524D30D70D51004400D6 /* MovieBuffWidgetsExtension */;
 			targetProxy = 4135525B30D70D52004400D6 /* PBXContainerItemProxy */;
+		};
+		4135528230DE07C0004400D6 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4135527430DE07C0004400D6 /* SaveActionExtension */;
+			targetProxy = 4135528130DE07C0004400D6 /* PBXContainerItemProxy */;
 		};
 		417DDAEA30774F30001B4C14 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -877,6 +961,73 @@
 			};
 			name = Release;
 		};
+		4135528630DE07C0004400D6 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = SaveActionExtension/SaveActionExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = G4MXLY4M44;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = SaveActionExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Save to Movie Buff";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Movie Buff transcribes a shared video's narration on-device to find the movies and shows it mentions.";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "JJ.Movie-Buff.SaveActionExtension";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		4135528730DE07C0004400D6 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = SaveActionExtension/SaveActionExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = G4MXLY4M44;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = SaveActionExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Save to Movie Buff";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Movie Buff transcribes a shared video's narration on-device to find the movies and shows it mentions.";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "JJ.Movie-Buff.SaveActionExtension";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
 		417DDAED30774F30001B4C14 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -984,6 +1135,15 @@
 			buildConfigurations = (
 				4135526030D70D52004400D6 /* Debug */,
 				4135526130D70D52004400D6 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4135528530DE07C0004400D6 /* Build configuration list for PBXNativeTarget "SaveActionExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4135528630DE07C0004400D6 /* Debug */,
+				4135528730DE07C0004400D6 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -1,6 +1,6 @@
 import Vapor
 
-struct OMDBSearchResult: Content {
+struct OMDBSearchResult: Content, Sendable {
     let imdbID: String
     let title: String
     let year: String?
@@ -225,13 +225,13 @@ struct IdentifyImageRequest: Content {
 /// One identified title: the resolved OMDB entry plus how sure the vision
 /// model was. The client shows "high" as an identification and the rest as
 /// clearly-labeled guesses behind a "couldn't identify" notice.
-struct IdentifiedMatchDTO: Content {
+struct IdentifiedMatchDTO: Content, Sendable {
     let movie: OMDBSearchResult
     /// "high" | "medium" | "low"
     let confidence: String
 }
 
-struct IdentifyImageResponse: Content {
+struct IdentifyImageResponse: Content, Sendable {
     let matches: [IdentifiedMatchDTO]
     let unmatched: [String]
 }

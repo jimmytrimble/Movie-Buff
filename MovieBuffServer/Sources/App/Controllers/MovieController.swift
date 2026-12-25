@@ -661,6 +661,7 @@ struct MovieController: RouteCollection {
         // single-still form. Every frame is validated independently.
         let base64Frames = body.imagesBase64.map { Array($0.prefix(3)) } ?? [body.imageBase64]
         var frames: [ClaudeVisionService.Frame] = []
+        var frameDatas: [Data] = []
         for base64 in base64Frames {
             guard let imageData = Data(base64Encoded: base64, options: [.ignoreUnknownCharacters]),
                   !imageData.isEmpty else {
@@ -672,17 +673,28 @@ struct MovieController: RouteCollection {
             guard let mediaType = Self.imageMediaType(of: imageData) else {
                 throw Abort(.badRequest, reason: "Only JPEG and PNG stills can be analyzed.")
             }
+            frameDatas.append(imageData)
             frames.append(ClaudeVisionService.Frame(
                 base64: imageData.base64EncodedString(),
                 mediaType: mediaType
             ))
         }
 
-        let vision = try ClaudeVisionService.make(for: req)
+        // Retries of the same post must give the same answer (and not re-bill
+        // the vision model): identical frames + caption → the cached response.
         let caption = body.context.map { String($0.prefix(400)) }
+        let cacheKey = IdentifyCache.key(frames: frameDatas, caption: caption)
+        if let cached = await IdentifyCache.shared.response(for: cacheKey) {
+            req.logger.info("Identify: cache hit")
+            return cached
+        }
+
+        let vision = try ClaudeVisionService.make(for: req)
         let candidates = try await vision.identifyTitles(frames: frames, caption: caption)
         guard !candidates.isEmpty else {
-            return IdentifyImageResponse(matches: [], unmatched: [])
+            let empty = IdentifyImageResponse(matches: [], unmatched: [])
+            await IdentifyCache.shared.store(empty, for: cacheKey)
+            return empty
         }
 
         let omdb = try OMDBService.make(for: req)
@@ -719,7 +731,9 @@ struct MovieController: RouteCollection {
             }
         }
         req.logger.info("Identify: \(candidates.count) candidates → \(matches.count) matched, \(unmatched.count) unmatched")
-        return IdentifyImageResponse(matches: matches, unmatched: unmatched)
+        let response = IdentifyImageResponse(matches: matches, unmatched: unmatched)
+        await IdentifyCache.shared.store(response, for: cacheKey)
+        return response
     }
 
     /// Sniffs the image type from magic bytes — the base64 payload comes from an

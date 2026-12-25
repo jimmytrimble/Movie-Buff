@@ -99,9 +99,13 @@ struct TitleExtractor {
         // Social posts are short; OCR can be noisy but bounded. Cap the input so
         // a huge shared document can't blow past the model's context window.
         let clipped = String(text.prefix(6000))
+        // Greedy sampling: the same post must always yield the same titles —
+        // users retry shares, and a list that changes between runs reads as
+        // broken (and randomly grounds different false matches).
         let response = try await session.respond(
             to: "Identify the movies/TV shows in the content below.\n<post>\n\(clipped)\n</post>",
-            generating: ExtractedTitleList.self
+            generating: ExtractedTitleList.self,
+            options: GenerationOptions(samplingMode: .greedy)
         )
 
         // The model's output is also untrusted: sanitize each field, validate the
@@ -142,11 +146,14 @@ struct TitleExtractor {
         return hay.contains(needle)
     }
 
-    /// Guards against the "Kids (1995) from 'Coolest Kids at School'" failure:
-    /// a single-word title only counts as *written in the post* when some
-    /// occurrence stands alone — i.e. isn't glued to neighboring capitalized
-    /// words (which means it's just part of a title-cased phrase). Multi-word
-    /// titles are distinctive enough to skip this check.
+    /// Guards against the "Kids (1995) from 'Coolest Kids at School'" and
+    /// "Shorts (2009) from 'wearing shorts'" failures: a single-word title
+    /// only counts as *written in the post* when some occurrence stands alone
+    /// — not glued to neighboring capitalized words (part of a title-cased
+    /// phrase) — AND is itself capitalized like a title ("watched Up", not a
+    /// plain noun mid-sentence). Lowercase mentions still surface, just as
+    /// never-preselected suggestions. Multi-word titles are distinctive
+    /// enough to skip this check.
     private static func standsAlone(_ title: String, in haystack: String) -> Bool {
         guard !title.contains(" ") else { return true }
         let tokens = haystack
@@ -161,6 +168,7 @@ struct TitleExtractor {
         }
         for (index, token) in tokens.enumerated()
         where token.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil) == target {
+            guard isCapitalized(token) else { continue }
             let prevOK = index == 0 || !isCapitalized(tokens[index - 1])
             let nextOK = index == tokens.count - 1 || !isCapitalized(tokens[index + 1])
             if prevOK && nextOK { return true }

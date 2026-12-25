@@ -54,10 +54,11 @@ struct ClaudeVisionService {
 
         Rules:
         - Return at most 5 candidates, ordered most likely first.
-        - Only include a candidate the visual evidence plausibly supports. Never pad the list.
+        - Only include a candidate the visual evidence plausibly supports. Never pad the list with famous titles that merely resemble the frames.
+        - When you are not certain, still list every plausible candidate with "medium" or "low" confidence — prefer listing a plausible candidate over omitting it. The user sees these as clearly-labeled guesses, so a missing good candidate hurts more than a low-confidence wrong one.
         - Use the official release title. Set year to the first release year, or "" if unsure.
         - confidence is "high" only when you clearly recognize the title, "medium" for a strong guess, "low" for a plausible one.
-        - If you cannot identify anything, return an empty candidates list.
+        - Return an empty candidates list only when the frames carry no usable evidence at all.
         """
 
     /// Asks Claude for movie/TV candidates for the given frame(s) of one clip.
