@@ -184,10 +184,14 @@ final class ShareModel {
             } catch {}
         }
 
-        // Visual identification — only when neither the post text nor the
-        // subtitle clues produced anything. Looks at the post's still, or at
-        // frames sampled across the clip when we have the video itself.
-        if matches.isEmpty, visualGuesses.isEmpty, canIdentify {
+        // Visual identification — runs whenever the post has imagery and the
+        // clue pass didn't already name the show. Text matches do NOT skip
+        // it: meme captions produce confident-looking but wrong "found in
+        // the post" titles (a caption containing "Big Stan" grounded that
+        // movie while the clip was 9-1-1), and the still is the only
+        // evidence that can correct them. Free on-device tier first; the
+        // paid server tier still only fires when nothing confident exists.
+        if visualGuesses.isEmpty, canIdentify {
             phase = .identifying
 
             let stillData = stillImageData(for: input)
@@ -719,8 +723,10 @@ struct ShareRootView: View {
     private var reviewList: some View {
         List {
             // Honesty first: when identification ran and nothing was confident,
-            // say so plainly before offering any guesses.
-            if model.identifyAttempted && model.visualGuesses.isEmpty {
+            // say so plainly before offering any guesses. (Skipped when the
+            // post text itself named a title — a notice above a found match
+            // would only confuse.)
+            if model.identifyAttempted && model.visualGuesses.isEmpty && model.matches.isEmpty {
                 Section {
                     HStack(spacing: 12) {
                         Image(systemName: "questionmark.video")
